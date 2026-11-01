@@ -19,6 +19,10 @@ console = Console()
 
 @app.callback()
 def main(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
+    from dotenv import load_dotenv
+
+    # API keys (GOOGLE_API_KEY, ANTHROPIC_API_KEY) are read by the SDKs from the environment
+    load_dotenv()
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -135,6 +139,101 @@ def eval_retrieval_cmd(
                 f"{m['latency_ms_p50']:.0f}",
             )
     console.print(table)
+
+
+PROVIDER_OPT = typer.Option(
+    None, "--provider", "-p", help="gemini | anthropic (default from config)"
+)
+
+
+@app.command("ask")
+def ask_cmd(
+    question: str,
+    method: str = typer.Option("hybrid", help="Retrieval method, see `kzlaw search`"),
+    model: str = MODEL_OPT,
+    provider: str = PROVIDER_OPT,
+    show_sources: bool = typer.Option(False, help="Print the articles given to the model"),
+) -> None:
+    """Answer a question from the legislation, with citations of articles."""
+    from kzlaw.generation.answer import build_sources, format_answer, generate_answer
+    from kzlaw.llm import get_llm
+    from kzlaw.retrieval.factory import build_searcher
+    from kzlaw.retrieval.text import detect_language
+
+    settings = get_settings()
+    lang = detect_language(question)
+    hits = build_searcher(method, settings, model).search(question, lang, k=30)
+    sources = build_sources(hits)
+    if show_sources:
+        for s in sources:
+            console.print(f"[dim][{s.index}] {s.law_title} — {s.heading} {s.url}[/dim]")
+    answer = generate_answer(question, lang, sources, get_llm(provider, settings))
+    console.print(format_answer(answer))
+    console.print("\n[dim]Не является юридической консультацией / Заң кеңесі емес.[/dim]")
+
+
+@eval_app.command("contexts")
+def eval_contexts_cmd(
+    method: str = typer.Option("hybrid", help="Retrieval method"),
+    model: str = MODEL_OPT,
+    questions: str = typer.Option(
+        "eval/questions_dev.jsonl,eval/questions_unanswerable.jsonl", help="Comma-separated"
+    ),
+    out: str = typer.Option("eval/contexts.jsonl", help="Output JSONL"),
+) -> None:
+    """Retrieve sources for every question once and store them for generation runs."""
+    from pathlib import Path
+
+    from kzlaw.evaluation.generation import build_contexts
+    from kzlaw.retrieval.factory import build_searcher
+
+    searcher = build_searcher(method, get_settings(), model)
+    files = [Path(p.strip()) for p in questions.split(",") if p.strip()]
+    records = build_contexts(searcher, files, Path(out))
+    found = sum(r.gold_in_sources for r in records if r.answerable)
+    total = sum(r.answerable for r in records)
+    console.print(
+        f"[green]{len(records)} contexts -> {out}; gold article in sources: {found}/{total}[/green]"
+    )
+
+
+@eval_app.command("generation")
+def eval_generation_cmd(
+    contexts: str = typer.Option("eval/contexts.jsonl", help="From `kzlaw eval contexts`"),
+    provider: str = PROVIDER_OPT,
+    out: str = typer.Option(
+        None, help="Output JSON (default eval/results/generation_<model>.json)"
+    ),
+    limit: int = typer.Option(0, help="Only the first N questions (0 = all)"),
+) -> None:
+    """Run an LLM on stored contexts; report citation and refusal metrics and cost."""
+    import json
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from kzlaw.evaluation.generation import load_contexts, run_generation, summarize
+    from kzlaw.llm import get_llm
+
+    llm = get_llm(provider, get_settings())
+    records = load_contexts(Path(contexts))
+    if limit:
+        records = records[:limit]
+    results = run_generation(llm, records)
+    summary = summarize(results, llm.model)
+    path = Path(out or f"eval/results/generation_{llm.model}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "model": llm.model,
+        "contexts": contexts,
+        "summary": summary,
+        "results": [asdict(r) for r in results],
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    table = Table("metric", "value")
+    for k, v in summary.items():
+        table.add_row(k, str(v))
+    console.print(table)
+    console.print(f"[green]{path}[/green]")
 
 
 if __name__ == "__main__":
