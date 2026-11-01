@@ -6,7 +6,7 @@ from kzlaw.ingest.parser import parse_document
 def test_one_chunk_per_article_and_repealed_skipped(raw_code_rus):
     doc = parse_document(raw_code_rus, "rus")
     chunks = chunk_document(doc)
-    assert [c.article_number for c in chunks] == ["1", "2", "4", "18-1"]
+    assert [c.article_number for c in chunks] == ["1", "2", "4", "18-1", "147"]
     c1 = chunks[0]
     assert c1.id == "K1500000414:rus:1:0"
     assert c1.url == "https://adilet.zan.kz/rus/docs/K1500000414#z1"

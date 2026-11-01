@@ -37,6 +37,11 @@ ARTICLE_PATTERNS = [
     re.compile(rf"^Статья\s+({_NUM})\s*\.?\s*(.*)$", re.IGNORECASE),
     re.compile(rf"^({_NUM})\s*-\s*бап\s*\.?\s*(.*)$", re.IGNORECASE),
 ]
+# Some (mostly repealed) Kazakh articles are headed just "54-1. Title" or "810-812.".
+# Accepted only for headings and only when the number follows the previous article.
+BARE_ARTICLE_RE = re.compile(rf"^({_NUM})\s*\.\s*(.*)$")
+# A chapter and an article heading sometimes share one <h3>, separated by a plain newline.
+EMBEDDED_ARTICLE_RE = re.compile(rf"\s(?=(?:Статья\s+{_NUM}\b|{_NUM}\s*-\s*бап\b))", re.I)
 
 STRUCTURE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("part", re.compile(r"^(ОБЩАЯ|ОСОБЕННАЯ)\s+ЧАСТЬ\b", re.IGNORECASE)),
@@ -51,10 +56,20 @@ STRUCTURE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 LEVELS = ["part", "section", "chapter", "paragraph"]
 
 AMENDMENT_RE = re.compile(r"^(Сноска|Ескерту)\s*\.", re.IGNORECASE)
-EDITORIAL_RE = re.compile(r"^(Примечание\s+(ИЗПИ|РЦПИ)|\S*(ЗҚАИ|РҚАО)\S*\s+ескертпесі)", re.I)
-REPEALED_RE = re.compile(
-    r"^(\(?исключен[аоы]?\b|утратил[аио]?\s+силу|алып\s+тасталды|күші\s+жойылды)", re.IGNORECASE
+# Publisher's notes: "Примечание ИЗПИ!" / "ЗҚАИ-ның ескертпесі!" (also misspelled
+# "ескертрпесі" on the site). The paragraph after the marker describes a future edition
+# ("Подпункт 46) предусмотрен в редакции ... вводится в действие с 01.01.2030") and is
+# skipped too.
+EDITORIAL_RE = re.compile(
+    r"^(Примечание\s+(ИЗПИ|РЦПИ)|\S*(ЗҚАИ|РҚАО|ИЗПИ|РЦПИ)\S*\s+ескерт\w*)", re.IGNORECASE
 )
+EDITORIAL_BODY_RE = re.compile(
+    r"предусмотрен|вводится в действие|көзделген|қолданысқа енгізіл", re.IGNORECASE
+)
+_REPEALED = r"исключен[аоы]?\b|утратил[аио]?\s+силу|алып\s+тастал|күші\s+жойыл"
+REPEALED_RE = re.compile(rf"^\(?({_REPEALED})", re.IGNORECASE)
+# "Сноска. Статья 108 исключена Законом РК ..." / "Ескерту. 54-1-бап алып тасталды ..."
+REPEALED_NOTE_RE = re.compile(_REPEALED, re.IGNORECASE)
 
 
 @dataclass
@@ -166,16 +181,15 @@ def html_to_lines(html: str) -> list[Line]:
                 flush_loose()
                 fallback = child.get("id")
                 for i, (text, anchor) in enumerate(_segments(child)):
-                    if text:
-                        anc = anchor or (str(fallback) if i == 0 and fallback else None)
-                        lines.append(Line("heading", text, anc))
+                    anc = anchor or (str(fallback) if i == 0 and fallback else None)
+                    lines.extend(Line("heading", t, anc) for t in _split_heading(text))
             elif name == "p":
                 flush_loose()
                 if _is_all_bold(child):
                     fallback = child.get("id")
                     for text, anchor in _segments(child):
-                        if text:
-                            lines.append(Line("heading", text, anchor or fallback))
+                        anc = anchor or (str(fallback) if fallback else None)
+                        lines.extend(Line("heading", t, anc) for t in _split_heading(text))
                 else:
                     lines.extend(_body_lines(child))
             elif name == "table":
@@ -194,17 +208,38 @@ def html_to_lines(html: str) -> list[Line]:
     return lines
 
 
+def _split_heading(text: str) -> list[str]:
+    """'Глава 4. Сделки Статья 147. Понятие сделки' -> chapter line + article line."""
+    if not text:
+        return []
+    m = EMBEDDED_ARTICLE_RE.search(text.translate(_LOOKALIKES))
+    if m and match_structure(text[: m.start()]):
+        return [text[: m.start()].strip(), text[m.end() :].strip()]
+    return [text]
+
+
+def _lead(number: str) -> int:
+    return int(number.split("-")[0])
+
+
+# Latin letters that look like Cyrillic ones; Adilet has headings like "Cтатья 69" typed
+# with a Latin "C". Used only for matching keywords: 1:1 mapping keeps offsets intact.
+_LOOKALIKES = str.maketrans("ACEHKMOPTXaceopxy", "АСЕНКМОРТХасеорху")
+
+
 def match_article(text: str) -> tuple[str, str] | None:
+    probe = text.translate(_LOOKALIKES)
     for pattern in ARTICLE_PATTERNS:
-        m = pattern.match(text)
+        m = pattern.match(probe)
         if m:
-            return m.group(1), m.group(2).strip()
+            return m.group(1), text[m.start(2) : m.end(2)].strip()
     return None
 
 
 def match_structure(text: str) -> str | None:
+    probe = text.translate(_LOOKALIKES)
     for level, pattern in STRUCTURE_PATTERNS:
-        if pattern.match(text):
+        if pattern.match(probe):
             return level
     return None
 
@@ -212,6 +247,9 @@ def match_structure(text: str) -> str | None:
 def _is_repealed(article: Article) -> bool:
     if REPEALED_RE.match(article.title):
         return True
+    if not article.paragraphs:
+        # repeal recorded only in a footnote: "Сноска. Статья 108 исключена Законом РК ..."
+        return any(REPEALED_NOTE_RE.search(a) for a in article.amendments)
     return (
         len(article.paragraphs) == 1
         and len(article.paragraphs[0]) < 400
@@ -225,10 +263,15 @@ def parse_lines(lines: list[Line]) -> tuple[list[str], list[Article]]:
     hierarchy = Hierarchy()
     current: Article | None = None
     last_structure: str | None = None  # level of the heading just seen, for title lines
+    after_editorial = False
 
     for line in lines:
         if line.kind == "heading":
             art = match_article(line.text)
+            if not art and articles and (m := BARE_ARTICLE_RE.match(line.text)):
+                prev, new = _lead(articles[-1].number), _lead(m.group(1))
+                if prev <= new <= prev + 50:
+                    art = m.group(1), m.group(2).strip()
             if art:
                 number, title = art
                 current = Article(
@@ -262,13 +305,20 @@ def parse_lines(lines: list[Line]) -> tuple[list[str], list[Article]]:
             # bold line that is neither article nor structure: treat as text
         last_structure = None
         if EDITORIAL_RE.match(line.text):
+            after_editorial = True
             continue
+        if after_editorial:
+            after_editorial = False
+            if EDITORIAL_BODY_RE.search(line.text):
+                continue
         if current is None:
             if line.kind != "amendment":
                 preamble.append(line.text)
         elif line.kind == "amendment":
             current.amendments.append(line.text)
         else:
+            if current.anchor is None and line.anchor:
+                current.anchor = line.anchor  # heading had no anchor: link to 1st paragraph
             current.paragraphs.append(line.text)
 
     for article in articles:

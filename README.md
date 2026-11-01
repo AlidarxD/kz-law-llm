@@ -27,6 +27,41 @@ The current edition of each act is downloaded in both languages (`configs/corpus
 | Criminal Code | `K1400000226` |
 | Tax Code (in force since 01.01.2026) | `K2500000214` |
 
+Result of `kzlaw ingest all` (November 2026 editions):
+
+| Act | Articles (RU / KZ) | Repealed, not indexed (RU / KZ) | Chunks (RU / KZ) |
+|---|---|---|---|
+| Constitution | 96 / 96 | 0 / 0 | 108 / 107 |
+| Civil Code, General part | 425 / 425 | 9 / 7 | 455 / 452 |
+| Civil Code, Special part | 744 / 742 | 4 / 4 | 790 / 784 |
+| Labour Code | 227 / 227 | 3 / 3 | 333 / 328 |
+| Administrative Offences | 1079 / 1079 | 58 / 55 | 1413 / 1378 |
+| Criminal Code | 504 / 504 | 13 / 13 | 609 / 598 |
+| Tax Code | 848 / 848 | 0 / 0 | 1810 / 1789 |
+| **Total** | **7844** | | **10954** |
+
+Article numbering has no gaps in any act in either language; median chunk is ~1.1k characters.
+
+### Data quality notes
+
+Validating the parser on the full corpus surfaced quirks of the source that the parser now
+handles (each one is covered by a test):
+
+- **Repeal recorded only in a footnote.** Many repealed articles keep their heading and have
+  no text — only "Сноска. Статья 108 исключена Законом РК…". They are detected and excluded,
+  otherwise the model could cite a norm that no longer exists.
+- **Latin letters inside Cyrillic headings.** Two articles of the Russian Code of Administrative
+  Offences are headed "Cтатья" with a Latin *C* and were silently lost; keyword matching now
+  folds Latin look-alike letters.
+- **Chapter and article in one heading**, separated by a plain newline instead of `<br>`.
+- **Kazakh headings without "бап"** ("54-1. Сырттай байқау", "810-812.") for repealed articles;
+  accepted only when the number continues the previous article's numbering.
+- **Misspelt publisher notes** ("ЗҚАИ-ның ескертрпесі!") together with the paragraph they
+  annotate, which describes a *future* edition of the article — both are dropped.
+- **RU and KZ editions are not always in sync.** Article 434-3 of the Code of Administrative
+  Offences (added 30.12.2025) exists only in the Russian edition and article 889-1
+  (added 01.07.2026) only in the Kazakh one. The corpus keeps each edition as published.
+
 ## How ingestion works
 
 ```
