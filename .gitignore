@@ -1,0 +1,22 @@
+# Secrets
+.env
+
+# Data produced by the ingestion pipeline (re-creatable with `kzlaw ingest all`)
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,31 @@
+# Legal acts to ingest from adilet.zan.kz (Institute of Legislation and Legal Information of RK).
+# `ngr` is the document code from the URL: https://adilet.zan.kz/rus/docs/<ngr>
+# Every act is downloaded in both Russian (rus) and Kazakh (kaz).
+
+languages: [rus, kaz]
+
+documents:
+  - ngr: K2600000000
+    short_name: Конституция
+    # Constitution adopted at the referendum of 15.03.2026, in force since 01.07.2026.
+    # The 1995 Constitution (K950001000_) is no longer in force.
+    include_preamble: true
+
+  - ngr: K940001000_
+    short_name: ГК (Общая часть)
+
+  - ngr: K990000409_
+    short_name: ГК (Особенная часть)
+
+  - ngr: K1500000414
+    short_name: Трудовой кодекс
+
+  - ngr: K1400000235
+    short_name: КоАП
+
+  - ngr: K1400000226
+    short_name: УК
+
+  - ngr: K2500000214
+    short_name: Налоговый кодекс
+    # New Tax Code (in force since 01.01.2026); replaces K1700000120.
