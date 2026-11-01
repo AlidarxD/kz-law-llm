@@ -67,7 +67,8 @@ EDITORIAL_BODY_RE = re.compile(
     r"предусмотрен|вводится в действие|көзделген|қолданысқа енгізіл", re.IGNORECASE
 )
 _REPEALED = r"исключен[аоы]?\b|утратил[аио]?\s+силу|алып\s+тастал|күші\s+жойыл"
-REPEALED_RE = re.compile(rf"^\(?({_REPEALED})", re.IGNORECASE)
+# "Исключена ...", "(Статья исключена ...)", "(Бап алып тасталды ...)"
+REPEALED_RE = re.compile(rf"^\(?((Статья|Бап)\s+)?({_REPEALED})", re.IGNORECASE)
 # "Сноска. Статья 108 исключена Законом РК ..." / "Ескерту. 54-1-бап алып тасталды ..."
 REPEALED_NOTE_RE = re.compile(_REPEALED, re.IGNORECASE)
 

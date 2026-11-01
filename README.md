@@ -92,12 +92,46 @@ adilet JSON API ──► raw/*.json ──► parser ──► parsed/*.json �
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev,llm]"
+pip install -e ".[dev,dense,llm]"
 cp .env.example .env          # add GOOGLE_API_KEY and/or ANTHROPIC_API_KEY
 
 kzlaw ingest all              # download + parse + chunk; prints a per-act summary
+kzlaw index build -m e5-large # embed chunks (ONNX) and load them into Qdrant
+kzlaw search "Сколько дней отпуска положено работнику?"
+kzlaw eval retrieval --methods bm25,dense,hybrid,hybrid+rerank
 pytest
 ```
+
+## Retrieval
+
+| Component | Choice | Why |
+|---|---|---|
+| Lexical | BM25 on a sparse matrix, one index per language | exact legal terms, article numbers |
+| Russian tokens | Snowball stemmer + stop words | inflection |
+| Kazakh tokens | 6-character prefix + stop words | agglutinative, no Snowball stemmer |
+| Abbreviations | НДС, ИПН, КоАП, ҚҚС, ЖТС … expanded in queries | the acts spell them out |
+| Dense | multilingual embeddings via ONNX Runtime (fastembed), Qdrant | paraphrased, everyday questions |
+| Fusion | reciprocal rank fusion (k = 60) | score scales of BM25 and cosine are incomparable |
+| Reranking | `bge-reranker-v2-m3`, INT8 ONNX | cross-encoder precision at CPU cost |
+
+Models are run through ONNX Runtime rather than PyTorch so the whole pipeline works on a
+2-core CPU box; prompt templates (`query:` / `passage:`, instructions) are set per model in
+`retrieval/embeddings.py`.
+
+### Dev set and first results
+
+`eval/questions_dev.jsonl` — 54 questions (37 RU, 17 KZ) written the way people actually ask
+("можно ли пить пиво в парке?", "одалживаю деньги другу — нужно ли письменно?"), each with gold
+articles checked against the corpus. Metrics are article-level: chunks of one article count once.
+
+| Method | hit@1 | hit@5 | hit@10 | MRR@10 |
+|---|---|---|---|---|
+| BM25 | 0.35 | 0.65 | 0.72 | 0.477 |
+| Dense / hybrid / + rerank | *pending* | | | |
+
+BM25 misses exactly where wording differs from the law: "переработки" vs "сверхурочная работа",
+"в нетрезвом виде" vs "в состоянии опьянения", "за свой счёт" vs "без сохранения заработной платы".
+That gap is what the dense and hybrid runs are meant to close.
 
 ## Project layout
 
@@ -106,9 +140,12 @@ configs/corpus.yaml        acts to ingest
 src/kzlaw/
   config.py                settings (env / .env, prefix KZLAW_)
   ingest/                  adilet client, parser, chunker, pipeline
+  retrieval/               BM25, ONNX embeddings + Qdrant, RRF hybrid, reranker
+  evaluation/              article-level hit@k / MRR
   llm/                     provider-agnostic LLM interface: Gemini, Claude
   cli.py                   `kzlaw` command
-tests/                     parser and chunker tests on fixtures mirroring Adilet markup
+eval/questions_dev.jsonl   dev question set with gold articles
+tests/                     parser, chunker and retrieval tests
 ```
 
 The LLM layer is provider-agnostic: `KZLAW_LLM_PROVIDER=gemini|anthropic` switches the model
@@ -117,8 +154,8 @@ without touching the pipeline, which is what the model comparison in stage 4 rel
 ## Roadmap
 
 - [x] **1. Ingestion** — Adilet client, structural parser (RU/KZ), article-level chunking, CLI, tests, CI
-- [ ] **2. Retrieval** — multilingual embeddings (bge-m3, multilingual-e5, …) in Qdrant, BM25 + dense
-  hybrid search, cross-encoder reranking
+- [ ] **2. Retrieval** — *in progress*: BM25, dev set and metrics done; ONNX embeddings in Qdrant,
+  RRF hybrid and INT8 reranker implemented, model comparison pending
 - [ ] **3. Generation** — answers only from retrieved articles, inline citations with links,
   explicit refusal when the sources don't contain the answer, RU/KZ answers
 - [ ] **4. Evaluation** — 100+ question set with gold articles; recall@k, MRR, faithfulness,

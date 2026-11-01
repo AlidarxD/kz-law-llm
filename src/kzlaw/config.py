@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 2000
     chunk_overlap_paragraphs: int = 1
 
+    embedding_model: str = "e5-large"
+    qdrant_url: str | None = Field(None, description="Qdrant server; embedded storage if unset")
+    models_cache_dir: Path | None = None
+    onnx_threads: int | None = None
+    retrieval_candidates: int = 50
+    rerank_candidates: int = 30
+
     llm_provider: Literal["gemini", "anthropic"] = "gemini"
     gemini_model: str = "gemini-2.5-flash"
     anthropic_model: str = "claude-haiku-5-5"

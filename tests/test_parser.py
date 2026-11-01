@@ -28,7 +28,7 @@ def test_structure_patterns():
 def test_russian_code(raw_code_rus):
     doc = parse_document(raw_code_rus, "rus")
     arts = _by_number(doc)
-    assert list(arts) == ["1", "2", "3", "4", "18-1", "19", "20", "147"]
+    assert list(arts) == ["1", "2", "3", "4", "18-1", "19", "20", "21", "147"]
 
     a1 = arts["1"]
     assert a1.title == "Основные понятия, используемые в настоящем Кодексе"
@@ -55,6 +55,7 @@ def test_repealed_articles(raw_code_rus):
     assert arts["3"].repealed  # "Исключена" in the heading
     assert arts["19"].repealed  # "Исключена" as the only paragraph
     assert arts["20"].repealed  # repeal recorded only in a footnote
+    assert arts["21"].repealed  # "(Статья исключена ...)"
     assert not arts["1"].repealed
     assert not arts["147"].repealed
 
