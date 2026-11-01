@@ -28,14 +28,36 @@ class EmbeddingModel:
     hf_name: str
     query_template: str = "{text}"
     passage_template: str = "{text}"
+    # Set for ONNX exports that fastembed does not ship: registered as custom models.
+    onnx_file: str | None = None
+    dim: int | None = None
+    max_length: int = 512
 
+
+E5 = {"query_template": "query: {text}", "passage_template": "passage: {text}"}
 
 MODELS: dict[str, EmbeddingModel] = {
     m.key: m
     for m in [
+        # e5-small (118M) and e5-base (278M): FP32 export vs INT8 dynamic quantization.
         EmbeddingModel(
-            "e5-large", "intfloat/multilingual-e5-large", "query: {text}", "passage: {text}"
+            "e5-small", "intfloat/multilingual-e5-small", **E5, onnx_file="onnx/model.onnx", dim=384
         ),
+        EmbeddingModel(
+            "e5-small-int8",
+            "Xenova/multilingual-e5-small",
+            **E5,
+            onnx_file="onnx/model_int8.onnx",
+            dim=384,
+        ),
+        EmbeddingModel(
+            "e5-base-int8",
+            "Xenova/multilingual-e5-base",
+            **E5,
+            onnx_file="onnx/model_int8.onnx",
+            dim=768,
+        ),
+        EmbeddingModel("e5-large", "intfloat/multilingual-e5-large", **E5),
         EmbeddingModel(
             "qwen3-0.6b-int8",
             "Qwen/Qwen3-Embedding-0.6B-Q",
@@ -52,6 +74,23 @@ MODELS: dict[str, EmbeddingModel] = {
 }
 
 
+def _register_custom(model: EmbeddingModel) -> None:
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+
+    known = {m["model"] for m in TextEmbedding.list_supported_models()}
+    if model.hf_name in known:
+        return
+    TextEmbedding.add_custom_model(
+        model=model.hf_name,
+        pooling=PoolingType.MEAN,  # e5 uses mean pooling
+        normalization=True,
+        sources=ModelSource(hf=model.hf_name),
+        dim=model.dim,
+        model_file=model.onnx_file,
+    )
+
+
 class Embedder:
     def __init__(
         self, model: EmbeddingModel, cache_dir: Path | None = None, threads: int | None = None
@@ -59,8 +98,13 @@ class Embedder:
         from fastembed import TextEmbedding
 
         self.model = model
+        if model.onnx_file:
+            _register_custom(model)
         self._impl = TextEmbedding(
-            model.hf_name, cache_dir=str(cache_dir) if cache_dir else None, threads=threads
+            model.hf_name,
+            cache_dir=str(cache_dir) if cache_dir else None,
+            threads=threads,
+            max_length=model.max_length,
         )
 
     def _embed(self, texts: list[str], batch_size: int) -> np.ndarray:
