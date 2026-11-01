@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import time
 
 from kzlaw.llm.base import LLMResponse
@@ -16,6 +17,9 @@ class AnthropicProvider:
         self.model = model
         # Falls back to the ANTHROPIC_API_KEY environment variable.
         self._client = anthropic.Anthropic(api_key=api_key)
+        # Recent SDKs/models dropped sampling parameters; pass temperature only if supported.
+        params = inspect.signature(self._client.messages.create).parameters
+        self._supports_temperature = "temperature" in params
 
     def generate(
         self,
@@ -24,12 +28,13 @@ class AnthropicProvider:
         temperature: float = 0.0,
         max_tokens: int = 1024,
     ) -> LLMResponse:
-        kwargs = {"system": system} if system else {}
+        kwargs: dict = {"system": system} if system else {}
+        if self._supports_temperature:
+            kwargs["temperature"] = temperature
         start = time.perf_counter()
         resp = self._client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
-            temperature=temperature,
             messages=[{"role": "user", "content": prompt}],
             **kwargs,
         )
