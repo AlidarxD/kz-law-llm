@@ -3,7 +3,8 @@
 Question answering over the legislation of the Republic of Kazakhstan in **Russian and Kazakh**,
 with every answer grounded in and cited to a specific article of a specific act.
 
-> Status: **work in progress** — stage 1 of 5 (ingestion) is done. See [Roadmap](#roadmap).
+> Status: **work in progress** — ingestion and retrieval are done, generation is implemented.
+> See [Roadmap](#roadmap).
 > Not legal advice.
 
 ## Why
@@ -96,9 +97,10 @@ pip install -e ".[dev,dense,llm]"
 cp .env.example .env          # add GOOGLE_API_KEY and/or ANTHROPIC_API_KEY
 
 kzlaw ingest all              # download + parse + chunk; prints a per-act summary
-kzlaw index build -m e5-large # embed chunks (ONNX) and load them into Qdrant
-kzlaw search "Сколько дней отпуска положено работнику?"
-kzlaw eval retrieval --methods bm25,dense,hybrid,hybrid+rerank
+kzlaw index build -m e5-base-int8   # embed chunks (ONNX INT8) and load them into Qdrant
+kzlaw search "Сколько дней отпуска положено работнику?" -m e5-base-int8
+kzlaw ask "Можно ли пить пиво в парке?" -m e5-base-int8 -p anthropic
+kzlaw eval retrieval -m e5-base-int8 --methods bm25,dense,hybrid,hybrid+rerank
 pytest
 ```
 
@@ -118,20 +120,48 @@ Models are run through ONNX Runtime rather than PyTorch so the whole pipeline wo
 2-core CPU box; prompt templates (`query:` / `passage:`, instructions) are set per model in
 `retrieval/embeddings.py`.
 
-### Dev set and first results
+### Dev set
 
 `eval/questions_dev.jsonl` — 54 questions (37 RU, 17 KZ) written the way people actually ask
 ("можно ли пить пиво в парке?", "одалживаю деньги другу — нужно ли письменно?"), each with gold
 articles checked against the corpus. Metrics are article-level: chunks of one article count once.
 
-| Method | hit@1 | hit@5 | hit@10 | MRR@10 |
-|---|---|---|---|---|
-| BM25 | 0.35 | 0.65 | 0.72 | 0.477 |
-| Dense / hybrid / + rerank | *pending* | | | |
+### Results
 
-BM25 misses exactly where wording differs from the law: "переработки" vs "сверхурочная работа",
-"в нетрезвом виде" vs "в состоянии опьянения", "за свой счёт" vs "без сохранения заработной платы".
-That gap is what the dense and hybrid runs are meant to close.
+All runs on a 2-core CPU without GPU; latency is per query.
+
+| Method | hit@1 | hit@5 | hit@10 | MRR@10 | hit@5 RU | hit@5 KZ | p50 latency |
+|---|---|---|---|---|---|---|---|
+| BM25 | 0.35 | 0.65 | 0.72 | 0.477 | 0.57 | 0.82 | <1 ms |
+| dense: potion-multilingual-128M | 0.13 | 0.31 | 0.54 | 0.233 | 0.32 | 0.29 | 126 ms |
+| dense: multilingual-e5-small INT8 | 0.44 | 0.69 | 0.80 | 0.551 | 0.65 | 0.76 | 116 ms |
+| dense: multilingual-e5-base INT8 | 0.48 | 0.74 | 0.81 | 0.582 | 0.76 | 0.71 | 151 ms |
+| hybrid: BM25 + potion | 0.24 | 0.48 | 0.74 | 0.372 | 0.38 | 0.71 | 106 ms |
+| hybrid: BM25 + e5-small INT8 | 0.44 | 0.76 | 0.81 | 0.573 | 0.68 | 0.94 | 119 ms |
+| hybrid: BM25 + e5-base INT8 | 0.52 | 0.70 | 0.85 | 0.607 | 0.68 | 0.76 | 149 ms |
+| **hybrid: BM25 + e5-base INT8 + rerank** | **0.76** | **0.91** | **0.91** | **0.823** | **0.86** | **1.00** | 21.7 s |
+
+Regenerate with `python scripts/results_table.py` (reads `eval/results/*.json`).
+
+What the numbers say:
+
+- **Lexical and dense search fail on different questions.** e5 fixes paraphrases BM25 cannot
+  match ("пиво в парке" → *распитие алкогольных напитков в общественных местах*, "за свой счёт"
+  → *без сохранения заработной платы*), but loses short term-like questions BM25 nails
+  ("наказание за кражу", "мелкое хулиганство"). Fusion keeps both.
+- **A weak dense model hurts the hybrid.** BM25 + potion (0.48 hit@5) is worse than BM25 alone
+  (0.65): fusion only helps when both rankers are competent.
+- **The cross-encoder is the biggest single gain**: +0.21 hit@5 and +0.24 hit@1 over the
+  hybrid it reranks, fixing 11 questions and breaking none. It is also the main cost: scoring 30
+  candidates takes ~20 s on 2 cores. Fewer candidates, a GPU, or reranking only when the hybrid's
+  top scores are close are the obvious production trade-offs.
+- **Model size vs. CPU budget.** multilingual-e5-large (0.5 chunks/s here, ~6 h for the corpus)
+  was not practical; the INT8 export of e5-small embeds 1.4x faster than its FP32 export
+  (5.9 vs 4.2 chunks/s), and e5-base INT8 runs at 3.7 chunks/s (~50 min for the 10,952 chunks).
+
+Limitations: 54 questions is a dev set, not a benchmark — one question moves hit@k by ~2
+points (~6 points on the 17 Kazakh ones). The Kazakh questions also turned out closer in wording
+to the law than the Russian ones. A larger, held-out test set is part of stage 4.
 
 ## Project layout
 
@@ -141,11 +171,13 @@ src/kzlaw/
   config.py                settings (env / .env, prefix KZLAW_)
   ingest/                  adilet client, parser, chunker, pipeline
   retrieval/               BM25, ONNX embeddings + Qdrant, RRF hybrid, reranker
-  evaluation/              article-level hit@k / MRR
+  generation/              prompts, numbered article sources, citation checks
+  evaluation/              article-level hit@k / MRR; citation and refusal metrics
   llm/                     provider-agnostic LLM interface: Gemini, Claude
   cli.py                   `kzlaw` command
-eval/questions_dev.jsonl   dev question set with gold articles
-tests/                     parser, chunker and retrieval tests
+eval/                      question sets, stored contexts, results
+scripts/results_table.py   README results table
+tests/                     parser, chunker, retrieval and generation tests
 ```
 
 The LLM layer is provider-agnostic: `KZLAW_LLM_PROVIDER=gemini|anthropic` switches the model
@@ -154,10 +186,11 @@ without touching the pipeline, which is what the model comparison in stage 4 rel
 ## Roadmap
 
 - [x] **1. Ingestion** — Adilet client, structural parser (RU/KZ), article-level chunking, CLI, tests, CI
-- [ ] **2. Retrieval** — *in progress*: BM25, dev set and metrics done; ONNX embeddings in Qdrant,
-  RRF hybrid and INT8 reranker implemented, model comparison pending
-- [ ] **3. Generation** — answers only from retrieved articles, inline citations with links,
-  explicit refusal when the sources don't contain the answer, RU/KZ answers
+- [x] **2. Retrieval** — BM25, ONNX INT8 embeddings in Qdrant, RRF hybrid, cross-encoder
+  reranking; 4 embedding models compared on a 54-question RU/KZ dev set
+- [ ] **3. Generation** — *implemented*: answers only from retrieved articles, `[n]` citations
+  validated against the sources, exact refusal sentence when the sources lack the answer,
+  10 out-of-corpus questions for refusal testing; first LLM evaluation run pending
 - [ ] **4. Evaluation** — 100+ question set with gold articles; recall@k, MRR, faithfulness,
   answer relevance; embedding-model and LLM (Gemini vs Claude) comparison tables
 - [ ] **5. Serving** — FastAPI API, Celery + Redis ingestion jobs, Docker Compose, web UI demo
