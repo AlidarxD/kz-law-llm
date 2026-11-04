@@ -92,17 +92,21 @@ class GenerationResult:
     cited: list[tuple[str, str]]
     gold_cited: bool
     invalid_citations: int
+    truncated: bool
     input_tokens: int | None
     output_tokens: int | None
     latency_s: float
 
 
 def run_generation(
-    llm: LLMProvider, contexts: list[ContextRecord], pause_s: float = 0.0
+    llm: LLMProvider,
+    contexts: list[ContextRecord],
+    max_tokens: int = 4096,
+    pause_s: float = 0.0,
 ) -> list[GenerationResult]:
     results = []
     for rec in contexts:
-        answer = generate_answer(rec.question, rec.lang, rec.sources, llm)
+        answer = generate_answer(rec.question, rec.lang, rec.sources, llm, max_tokens=max_tokens)
         cited = [s.key for s in answer.cited_sources]
         results.append(
             GenerationResult(
@@ -116,6 +120,7 @@ def run_generation(
                 cited=cited,
                 gold_cited=bool(set(cited) & set(rec.gold)),
                 invalid_citations=len(answer.invalid_citations),
+                truncated=answer.truncated,
                 input_tokens=answer.llm.input_tokens if answer.llm else 0,
                 output_tokens=answer.llm.output_tokens if answer.llm else 0,
                 latency_s=(answer.llm.latency_s or 0.0) if answer.llm else 0.0,
@@ -145,6 +150,7 @@ def summarize(results: list[GenerationResult], model: str | None = None) -> dict
         "answers_with_citations": rate([bool(r.cited) for r in answerable if not r.refused]),
         "invalid_citation_answers": rate([r.invalid_citations > 0 for r in results]),
         "correct_refusal|unanswerable": rate([r.refused for r in unanswerable]),
+        "truncated_or_empty": rate([r.truncated or not r.answer.strip() for r in results]),
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "latency_s_p50": sorted(r.latency_s for r in results)[len(results) // 2] if results else 0,

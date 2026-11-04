@@ -26,7 +26,7 @@ class AnthropicProvider:
         prompt: str,
         system: str | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 4096,
     ) -> LLMResponse:
         kwargs: dict = {"system": system} if system else {}
         if self._supports_temperature:
@@ -46,5 +46,6 @@ class AnthropicProvider:
             input_tokens=resp.usage.input_tokens,
             output_tokens=resp.usage.output_tokens,
             latency_s=time.perf_counter() - start,
+            stop_reason=resp.stop_reason,
             raw=resp,
         )

@@ -167,7 +167,9 @@ def ask_cmd(
     if show_sources:
         for s in sources:
             console.print(f"[dim][{s.index}] {s.law_title} — {s.heading} {s.url}[/dim]")
-    answer = generate_answer(question, lang, sources, get_llm(provider, settings))
+    answer = generate_answer(
+        question, lang, sources, get_llm(provider, settings), max_tokens=settings.llm_max_tokens
+    )
     console.print(format_answer(answer))
     console.print("\n[dim]Не является юридической консультацией / Заң кеңесі емес.[/dim]")
 
@@ -218,7 +220,7 @@ def eval_generation_cmd(
     records = load_contexts(Path(contexts))
     if limit:
         records = records[:limit]
-    results = run_generation(llm, records)
+    results = run_generation(llm, records, max_tokens=get_settings().llm_max_tokens)
     summary = summarize(results, llm.model)
     path = Path(out or f"eval/results/generation_{llm.model}.json")
     path.parent.mkdir(parents=True, exist_ok=True)

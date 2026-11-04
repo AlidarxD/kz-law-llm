@@ -42,6 +42,7 @@ class Answer:
     cited: list[int] = field(default_factory=list)  # valid source indices, in order of use
     invalid_citations: list[int] = field(default_factory=list)
     refused: bool = False
+    truncated: bool = False  # hit the output-token limit
     llm: LLMResponse | None = None
 
     @property
@@ -90,7 +91,10 @@ def parse_citations(text: str, indices: set[int]) -> tuple[list[int], list[int]]
 
 
 def is_refusal(text: str, language: Language) -> bool:
-    return REFUSAL[language].rstrip(".").lower() in text.lower()
+    """The prompt asks the model to *start* with the refusal sentence when the sources do not
+    answer the question; related norms may follow it, so citations do not cancel a refusal."""
+    head = " ".join(text.split()).lower().lstrip("*_> ")
+    return head.startswith(REFUSAL[language].rstrip(".").lower())
 
 
 def generate_answer(
@@ -99,7 +103,7 @@ def generate_answer(
     sources: list[Source],
     llm: LLMProvider,
     temperature: float = 0.0,
-    max_tokens: int = 1024,
+    max_tokens: int = 4096,
 ) -> Answer:
     if not sources:
         return Answer(question, language, REFUSAL[language], sources, refused=True)
@@ -116,7 +120,8 @@ def generate_answer(
         sources=sources,
         cited=cited,
         invalid_citations=invalid,
-        refused=is_refusal(text, language) and not cited,
+        refused=is_refusal(text, language),
+        truncated=resp.stop_reason == "max_tokens",
         llm=resp,
     )
 

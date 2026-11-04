@@ -163,6 +163,52 @@ Limitations: 54 questions is a dev set, not a benchmark — one question moves h
 points (~6 points on the 17 Kazakh ones). The Kazakh questions also turned out closer in wording
 to the law than the Russian ones. A larger, held-out test set is part of stage 4.
 
+## Generation
+
+The model gets the top 5 articles (chunks of one article merged) as numbered sources and may
+answer only from them. Every `[n]` in the answer is checked against the sources it was given; if
+the sources do not answer the question, the answer must start with a fixed refusal sentence
+(`В найденных статьях нет ответа на этот вопрос.` / `Табылған баптарда бұл сұраққа жауап жоқ.`).
+
+Retrieval and generation are evaluated separately: `kzlaw eval contexts` stores the sources for
+every question once (`eval/contexts.jsonl`, from hybrid + rerank), and `kzlaw eval generation`
+runs an LLM on exactly those sources — so LLMs are compared on identical inputs, and generation
+runs on any machine with an API key, without the vector index. The set is the 54 dev questions
+plus 10 questions on topics outside the corpus (pension age, residence permits, child benefits,
+vaccinations, driving licences — all regulated by acts that are not indexed).
+
+### First run: Claude Haiku 5.5
+
+| Metric | Value |
+|---|---|
+| Gold article cited, when it was among the sources (49 questions) | 0.92 |
+| Gold article cited, end to end (54 questions) | 0.83 |
+| Citations pointing to a source that does not exist | **0** |
+| Answerable questions wrongly refused | **0** |
+| Out-of-corpus questions refused with the agreed sentence | 0.30 |
+| Cost of the run (242k input / 36k output tokens) | $0.04 |
+| Median latency | 3.1 s |
+
+Reading the answers rather than the numbers changed the picture:
+
+- **No hallucinated answers on out-of-corpus questions.** In 6 of the 7 "missed refusals" the
+  model said plainly that the sources do not contain the answer ("В найденных статьях нет
+  конкретного возраста выхода на пенсию…") and then cited related norms — the state duty for a
+  residence permit, the fine for living without one. The prompt had two conflicting rules
+  ("refuse with this exact sentence" vs. "answer the part the sources cover"), and the model
+  followed the second. Fix: the refusal sentence must *open* the answer, related norms may follow.
+- **4 empty answers, all in Kazakh**, each exactly at the 1024-token output limit. Kazakh costs
+  far more tokens per word, the answer was cut off, and the citations at its end were lost —
+  this accounts for 3 of the 4 "gold article not cited" cases. Fix: 4096-token budget, and
+  truncation is now recorded (`stop_reason`) and reported as its own metric.
+- **Kazakh sources had no act name.** Adilet's `title_kz` is the long official name
+  ("Қазақстан Республикасының Кодексі 2015 жылғы 23 қарашадағы…"), so the model could not tell
+  the Labour Code from the Tax Code by title; the short title ("…Еңбек кодексі") is in the field
+  named `title_ru`. Fixed in the parser and in the stored contexts.
+
+A second run with these fixes is pending. (The Kazakh dense index was built before the title
+fix; re-embedding it with the new context headers is a follow-up.)
+
 ## Project layout
 
 ```
@@ -188,9 +234,9 @@ without touching the pipeline, which is what the model comparison in stage 4 rel
 - [x] **1. Ingestion** — Adilet client, structural parser (RU/KZ), article-level chunking, CLI, tests, CI
 - [x] **2. Retrieval** — BM25, ONNX INT8 embeddings in Qdrant, RRF hybrid, cross-encoder
   reranking; 4 embedding models compared on a 54-question RU/KZ dev set
-- [ ] **3. Generation** — *implemented*: answers only from retrieved articles, `[n]` citations
-  validated against the sources, exact refusal sentence when the sources lack the answer,
-  10 out-of-corpus questions for refusal testing; first LLM evaluation run pending
+- [ ] **3. Generation** — answers only from retrieved articles, `[n]` citations validated
+  against the sources, refusal contract, out-of-corpus questions; first Claude Haiku run done
+  and analysed (0 invalid citations, 0 false refusals), second run with fixes pending
 - [ ] **4. Evaluation** — 100+ question set with gold articles; recall@k, MRR, faithfulness,
   answer relevance; embedding-model and LLM (Gemini vs Claude) comparison tables
 - [ ] **5. Serving** — FastAPI API, Celery + Redis ingestion jobs, Docker Compose, web UI demo

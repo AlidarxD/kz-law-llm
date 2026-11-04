@@ -331,9 +331,14 @@ def parse_document(raw: dict[str, Any], language: Language) -> LawDocument:
     """Turn the ``document`` object from the adilet API into a LawDocument."""
     lines = html_to_lines(raw["text_content"])
     preamble, articles = parse_lines(lines)
-    title_key = "title_ru" if language == "rus" else "title_kz"
+    # Despite its name, `title_ru` holds the short title in the document's own language
+    # ("Қазақстан Республикасының Еңбек кодексі" in the Kazakh edition); `title_kz` is the
+    # official long name ("Қазақстан Республикасының Кодексі 2015 жылғы 23 қарашадағы ...").
     title = (
-        raw.get(title_key) or raw.get("title_ru") or raw.get("official_name") or raw["group_number"]
+        raw.get("title_ru")
+        or raw.get("title_kz")
+        or raw.get("official_name")
+        or raw["group_number"]
     )
     return LawDocument(
         ngr=raw["group_number"],

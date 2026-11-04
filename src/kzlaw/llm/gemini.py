@@ -23,7 +23,7 @@ class GeminiProvider:
         prompt: str,
         system: str | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 4096,
     ) -> LLMResponse:
         config = self._genai.types.GenerateContentConfig(
             system_instruction=system,
@@ -42,5 +42,6 @@ class GeminiProvider:
             input_tokens=getattr(usage, "prompt_token_count", None),
             output_tokens=getattr(usage, "candidates_token_count", None),
             latency_s=time.perf_counter() - start,
+            stop_reason=str(resp.candidates[0].finish_reason) if resp.candidates else None,
             raw=resp,
         )

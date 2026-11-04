@@ -24,10 +24,11 @@ class FakeLLM:
         self.reply = reply
         self.calls = []
 
-    def generate(self, prompt, system=None, temperature=0.0, max_tokens=1024):
+    def generate(self, prompt, system=None, temperature=0.0, max_tokens=4096):
         self.calls.append((prompt, system))
         text = self.reply(prompt) if callable(self.reply) else self.reply
-        return LLMResponse(text, self.model, self.name, 100, 20, 0.1)
+        stop = "max_tokens" if text == "" else "end_turn"
+        return LLMResponse(text, self.model, self.name, 100, 20, 0.1, stop)
 
 
 HITS = [
@@ -69,6 +70,20 @@ def test_refusal_detection_and_no_call_without_sources():
     assert "Kazakh" in system_prompt("kaz")
 
 
+def test_refusal_may_be_followed_by_related_norms():
+    reply = f"{REFUSAL['rus']} Статья 68 говорит только о рабочем времени [1]."
+    ans = generate_answer("Пенсионный возраст?", "rus", build_sources(HITS), FakeLLM(reply))
+    assert ans.refused and ans.cited == [1]
+    # "no answer" phrased differently, or in the middle, is not the agreed refusal
+    other = "Источники про пенсию молчат. " + REFUSAL["rus"]
+    assert not generate_answer("?", "rus", build_sources(HITS), FakeLLM(other)).refused
+
+
+def test_truncated_answer_is_flagged():
+    ans = generate_answer("?", "kaz", build_sources(HITS), FakeLLM(""))
+    assert ans.truncated and not ans.refused
+
+
 def test_generation_metrics(tmp_path):
     sources = build_sources(HITS)
     records = [
@@ -91,6 +106,7 @@ def test_generation_metrics(tmp_path):
     assert s["correct_refusal|unanswerable"] == 1.0
     assert s["invalid_citation_answers"] == round(1 / 3, 3)
     assert s["tokens_in"] == 300 and s["cost_usd"] > 0
+    assert s["truncated_or_empty"] == 0.0
 
     # contexts survive a JSONL round trip
     import json

@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     anthropic_model: str = "claude-haiku-5-5"
     llm_temperature: float = 0.0
-    llm_max_tokens: int = 1024
+    llm_max_tokens: int = 4096
 
     @property
     def raw_dir(self) -> Path:
