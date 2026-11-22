@@ -252,18 +252,44 @@ the cited article (faithfulness). INT8 vs. FP32 was compared on speed, not on re
 
 ```
 configs/corpus.yaml        acts to ingest
+packages/kz-law-retrieval/ installable retrieval package (see below)
 src/kzlaw/
   config.py                settings (env / .env, prefix KZLAW_)
   ingest/                  Adilet client, parser, chunker, pipeline
-  retrieval/               BM25, ONNX embeddings + Qdrant, RRF hybrid, reranker
+  retrieval/               maps settings onto the retrieval package
   generation/              prompts, numbered article sources, citation and refusal checks
   evaluation/              retrieval metrics; citation, refusal and cost metrics
   llm/                     provider-agnostic interface: Claude, Gemini
   cli.py                   `kzlaw` command
 eval/                      question sets, stored contexts, results (JSON)
-scripts/results_table.py   README results table
-tests/                     parser, chunker, retrieval and generation tests (fake LLM)
+scripts/                   README results table, regression metrics
+tests/                     parser, chunker, evaluation and generation tests (fake LLM)
 ```
+
+## Retrieval as a package
+
+The retrieval layer — BM25, multilingual-e5 ONNX embeddings, Qdrant, RRF fusion, the
+cross-encoder reranker and chunk loading — is the package
+[`kz-law-retrieval`](packages/kz-law-retrieval), so other projects can reuse it without the
+ingestion and generation code:
+
+```bash
+pip install "kz-law-retrieval[dense] @ git+https://github.com/AlidarXD/kz-law-llm#subdirectory=packages/kz-law-retrieval"
+```
+
+```python
+from kz_law_retrieval import Retriever, RetrieverConfig
+
+retriever = Retriever.from_config(RetrieverConfig(data_dir=Path("data")))
+retriever.search("Сколько дней отпуска?", lang="ru", top_k=5)          # list[Article]
+retriever.search("сверхурочная работа", lang="ru", code="K1500000414")  # one act only
+retriever.get_article("K1500000414", "88", lang="kk")                  # full text or None
+```
+
+The app depends on it as a local path dependency and keeps generation, citation checks and
+evaluation. `scripts/regression_metrics.py` checks that a change to retrieval leaves every
+retrieval metric and the stored answers' refusal and citation checks unchanged, without
+LLM calls.
 
 ## Roadmap
 
