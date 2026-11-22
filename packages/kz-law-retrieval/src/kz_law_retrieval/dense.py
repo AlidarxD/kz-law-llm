@@ -13,10 +13,8 @@ from pathlib import Path
 import numpy as np
 from qdrant_client import QdrantClient, models
 
-from kz_law_retrieval.types import Language
-from kz_law_retrieval.types import Chunk
 from kz_law_retrieval.embeddings import Embedder
-from kz_law_retrieval.types import Hit
+from kz_law_retrieval.types import Chunk, Hit, Language
 
 log = logging.getLogger(__name__)
 

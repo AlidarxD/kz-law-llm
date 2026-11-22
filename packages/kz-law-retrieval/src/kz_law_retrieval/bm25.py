@@ -7,10 +7,8 @@ from collections import Counter
 import numpy as np
 from scipy import sparse
 
-from kz_law_retrieval.types import Language
-from kz_law_retrieval.types import Chunk
 from kz_law_retrieval.text import expand_abbreviations, tokenize
-from kz_law_retrieval.types import Hit
+from kz_law_retrieval.types import Chunk, Hit, Language
 
 
 class _LanguageIndex:

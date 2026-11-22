@@ -84,9 +84,17 @@ def main(results_dir: str, contexts: str, out: str) -> None:
     }
     Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     summary = {m: v["all"] for m, v in payload["retrieval"].items()}
-    print(json.dumps({"retrieval": summary, "answers": payload["answers"],
-                      "contexts_match_committed": payload["contexts_match_committed"]},
-                     ensure_ascii=False, indent=1))
+    print(
+        json.dumps(
+            {
+                "retrieval": summary,
+                "answers": payload["answers"],
+                "contexts_match_committed": payload["contexts_match_committed"],
+            },
+            ensure_ascii=False,
+            indent=1,
+        )
+    )
 
 
 if __name__ == "__main__":

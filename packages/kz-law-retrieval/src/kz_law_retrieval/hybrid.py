@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kz_law_retrieval.types import Language
-from kz_law_retrieval.types import Hit, Searcher
+from kz_law_retrieval.types import Hit, Language, Searcher
 
 RERANKER_MODEL = "BAAI/bge-reranker-v2-m3-int8"
 

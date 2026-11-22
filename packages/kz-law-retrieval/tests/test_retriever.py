@@ -1,8 +1,13 @@
 from pathlib import Path
 
 import pytest
-
-from kz_law_retrieval import Chunk, Retriever, RetrieverConfig, merge_chunk_texts, normalize_language
+from kz_law_retrieval import (
+    Chunk,
+    Retriever,
+    RetrieverConfig,
+    merge_chunk_texts,
+    normalize_language,
+)
 from kz_law_retrieval.bm25 import BM25Searcher
 from kz_law_retrieval.hybrid import HybridSearcher, reciprocal_rank_fusion
 from kz_law_retrieval.text import detect_language, expand_abbreviations, tokenize
