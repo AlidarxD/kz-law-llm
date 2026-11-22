@@ -15,10 +15,11 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from kz_law_retrieval import Searcher
+
 from kzlaw.corpus import Language
 from kzlaw.generation.answer import Source, build_sources, generate_answer
 from kzlaw.llm.base import LLMProvider
-from kzlaw.retrieval.types import Searcher
 
 # USD per million tokens (input, output). Check current prices before relying on cost numbers.
 PRICES = {

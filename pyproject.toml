@@ -20,14 +20,13 @@ dependencies = [
     "pyyaml>=6.0",
     "typer>=0.12",
     "rich>=13.7",
-    "numpy>=1.26",
-    "scipy>=1.11",
-    "PyStemmer>=2.2",
     "python-dotenv>=1.0",
+    # Retrieval layer (BM25, e5 ONNX, RRF, reranker), packaged in this repo
+    "kz-law-retrieval @ {root:uri}/packages/kz-law-retrieval",
 ]
 
 [project.optional-dependencies]
-dense = ["fastembed>=0.7", "qdrant-client>=1.12"]
+dense = ["kz-law-retrieval[dense] @ {root:uri}/packages/kz-law-retrieval"]
 gemini = ["google-genai>=1.0"]
 anthropic = ["anthropic>=0.40"]
 llm = ["kzlaw[gemini,anthropic]"]
@@ -36,11 +35,14 @@ dev = ["pytest>=8.0", "ruff>=0.5"]
 [project.scripts]
 kzlaw = "kzlaw.cli:app"
 
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/kzlaw"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "packages/kz-law-retrieval/tests"]
 addopts = "-q"
 
 [tool.ruff]

@@ -1,9 +1,13 @@
+"""App-side retrieval tests. The retrieval algorithms themselves (BM25, RRF, reranking,
+tokenization) are tested in packages/kz-law-retrieval/tests."""
+
+from kz_law_retrieval import Chunk, Hit
+from kz_law_retrieval.bm25 import BM25Searcher
+
+from kzlaw.config import Settings
 from kzlaw.evaluation.retrieval import Question, dedupe_articles, evaluate, first_gold_rank
-from kzlaw.ingest.models import Chunk
-from kzlaw.retrieval.bm25 import BM25Searcher
-from kzlaw.retrieval.hybrid import HybridSearcher, reciprocal_rank_fusion
-from kzlaw.retrieval.text import detect_language, expand_abbreviations, tokenize
-from kzlaw.retrieval.types import Hit
+from kzlaw.ingest.models import Chunk as AppChunk
+from kzlaw.retrieval import build_searcher, retriever_config
 
 
 def chunk(ngr, art, text, lang="rus", idx=0, title="Закон"):
@@ -32,52 +36,25 @@ CHUNKS = [
 ]
 
 
-def test_language_detection():
-    assert detect_language("Сколько дней отпуска?") == "rus"
-    assert detect_language("Демалыс неше күн?") == "kaz"
+def test_ingestion_writes_the_package_chunk_schema():
+    assert AppChunk is Chunk
 
 
-def test_tokenize_stems_and_drops_stopwords():
-    assert tokenize("Сколько дней отпуска положено?", "rus") == ["дне", "отпуск", "полож"]
-    assert tokenize("отпуска отпуском", "rus") == ["отпуск", "отпуск"]
-    # Kazakh: prefix stemming collapses inflected forms
-    assert tokenize("демалысы демалысының", "kaz") == ["демалы", "демалы"]
+def test_settings_map_onto_package_config(tmp_path):
+    settings = Settings(data_dir=tmp_path, embedding_model="e5-small-int8", rerank_candidates=7)
+    config = retriever_config(settings, method="bm25")
+    assert config.chunks_dir == tmp_path / "chunks"
+    assert config.embedding_model == "e5-small-int8" and config.rerank_candidates == 7
+    assert retriever_config(settings, "e5-base-int8").embedding_model == "e5-base-int8"
 
 
-def test_abbreviation_expansion():
-    assert "добавленную" in expand_abbreviations("ставка НДС", "rus")
-    assert expand_abbreviations("обычный вопрос", "rus") == "обычный вопрос"
-
-
-def test_bm25_ranks_relevant_chunk_first_and_respects_language():
-    bm25 = BM25Searcher(CHUNKS)
-    assert bm25.search("сколько дней отпуска", "rus")[0].article_key == ("TK", "88")
-    assert bm25.search("ставка НДС", "rus")[0].article_key == ("NK", "503")
-    kz = bm25.search("еңбек демалысы", "kaz")
-    assert kz[0].article_key == ("TK", "88")
-    assert all(h.chunk.language == "kaz" for h in kz)
-    assert bm25.search("абракадабра", "rus") == []
-
-
-def test_rrf_rewards_agreement():
-    a, b, c = (Hit(ch, 0) for ch in CHUNKS[:3])
-    fused = reciprocal_rank_fusion([[a, b, c], [b, a, c], [c, b, a]])
-    assert fused[0].chunk.id == b.chunk.id  # ranks 2,1,2 beat 1,2,3 and 3,3,1
-
-
-class _Fixed:
-    def __init__(self, name, hits):
-        self.name, self._hits = name, hits
-
-    def search(self, query, language, k=10):
-        return self._hits[:k]
-
-
-def test_hybrid_combines_searchers():
-    a, b = Hit(CHUNKS[0], 1), Hit(CHUNKS[1], 1)
-    hybrid = HybridSearcher([_Fixed("x", [a, b]), _Fixed("y", [b])])
-    assert [h.chunk.id for h in hybrid.search("q", "rus")] == [b.chunk.id, a.chunk.id]
-    assert hybrid.name == "hybrid(x+y)"
+def test_build_searcher_reads_chunks_from_data_dir(tmp_path):
+    (tmp_path / "chunks").mkdir()
+    (tmp_path / "chunks" / "TK_rus.jsonl").write_text(
+        "\n".join(c.model_dump_json() for c in CHUNKS[:2]), encoding="utf-8"
+    )
+    searcher = build_searcher("bm25", Settings(data_dir=tmp_path))
+    assert searcher.search("сколько дней отпуска", "rus")[0].article_key == ("TK", "88")
 
 
 def test_article_level_metrics():

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 import yaml
+from kz_law_retrieval import Language
 from pydantic import BaseModel, Field
 
-Language = Literal["rus", "kaz"]
+__all__ = ["Corpus", "CorpusDocument", "Language", "load_corpus"]
 
 
 class CorpusDocument(BaseModel):
