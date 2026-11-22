@@ -281,9 +281,9 @@ pip install "kz-law-retrieval[dense] @ git+https://github.com/AlidarXD/kz-law-ll
 from kz_law_retrieval import Retriever, RetrieverConfig
 
 retriever = Retriever.from_config(RetrieverConfig(data_dir=Path("data")))
-retriever.search("Сколько дней отпуска?", lang="ru", top_k=5)          # list[Article]
+retriever.search("Сколько дней отпуска?", lang="ru", top_k=5)  # list[Article]
 retriever.search("сверхурочная работа", lang="ru", code="K1500000414")  # one act only
-retriever.get_article("K1500000414", "88", lang="kk")                  # full text or None
+retriever.get_article("K1500000414", "88", lang="kk")  # full text or None
 ```
 
 The app depends on it as a local path dependency and keeps generation, citation checks and
