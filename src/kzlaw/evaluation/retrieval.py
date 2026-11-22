@@ -11,8 +11,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kz_law_retrieval import Hit, Searcher
+
 from kzlaw.corpus import Language
-from kzlaw.retrieval.types import Hit, Searcher
 
 ArticleKey = tuple[str, str]
 KS = (1, 3, 5, 10)

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from kz_law_retrieval import Chunk
 from pydantic import BaseModel, Field
 
 from kzlaw.corpus import Language
+
+__all__ = ["Article", "Chunk", "Hierarchy", "LawDocument"]
 
 
 class Hierarchy(BaseModel):
@@ -48,22 +51,3 @@ class LawDocument(BaseModel):
     def url(self, anchor: str | None = None) -> str:
         base = f"https://adilet.zan.kz/{self.language}/docs/{self.ngr}"
         return f"{base}#{anchor}" if anchor else base
-
-
-class Chunk(BaseModel):
-    id: str
-    ngr: str
-    language: Language
-    law_title: str
-    article_number: str
-    article_title: str
-    hierarchy: list[str]
-    chunk_index: int
-    chunk_count: int
-    url: str
-    text: str = Field(description="Article text of this chunk, without the context header")
-    context_header: str = Field(description="Law › chapter › article line prepended for embedding")
-
-    @property
-    def embedding_text(self) -> str:
-        return f"{self.context_header}\n{self.text}"

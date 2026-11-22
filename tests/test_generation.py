@@ -1,3 +1,5 @@
+from kz_law_retrieval import Hit
+
 from kzlaw.evaluation.generation import (
     ContextRecord,
     load_contexts,
@@ -12,7 +14,6 @@ from kzlaw.generation.answer import (
 )
 from kzlaw.generation.prompts import REFUSAL, system_prompt
 from kzlaw.llm.base import LLMResponse
-from kzlaw.retrieval.types import Hit
 from tests.test_retrieval import chunk
 
 

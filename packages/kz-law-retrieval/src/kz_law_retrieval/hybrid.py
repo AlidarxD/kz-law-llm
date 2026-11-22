@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kzlaw.corpus import Language
-from kzlaw.retrieval.types import Hit, Searcher
+from kz_law_retrieval.types import Hit, Language, Searcher
 
 RERANKER_MODEL = "BAAI/bge-reranker-v2-m3-int8"
 
@@ -29,8 +28,10 @@ class HybridSearcher:
         self.rrf_k = rrf_k
         self.name = "hybrid(" + "+".join(s.name for s in searchers) + ")"
 
-    def search(self, query: str, language: Language, k: int = 10) -> list[Hit]:
-        rankings = [s.search(query, language, self.candidates) for s in self.searchers]
+    def search(
+        self, query: str, language: Language, k: int = 10, code: str | None = None
+    ) -> list[Hit]:
+        rankings = [s.search(query, language, self.candidates, code) for s in self.searchers]
         return reciprocal_rank_fusion(rankings, self.rrf_k)[:k]
 
 
@@ -54,8 +55,10 @@ class RerankingSearcher:
         )
         self.name = f"{base.name}+rerank"
 
-    def search(self, query: str, language: Language, k: int = 10) -> list[Hit]:
-        hits = self.base.search(query, language, self.candidates)
+    def search(
+        self, query: str, language: Language, k: int = 10, code: str | None = None
+    ) -> list[Hit]:
+        hits = self.base.search(query, language, self.candidates, code)
         if not hits:
             return []
         scores = list(

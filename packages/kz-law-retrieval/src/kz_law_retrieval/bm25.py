@@ -7,10 +7,8 @@ from collections import Counter
 import numpy as np
 from scipy import sparse
 
-from kzlaw.corpus import Language
-from kzlaw.ingest.models import Chunk
-from kzlaw.retrieval.text import expand_abbreviations, tokenize
-from kzlaw.retrieval.types import Hit
+from kz_law_retrieval.text import expand_abbreviations, tokenize
+from kz_law_retrieval.types import Chunk, Hit, Language
 
 
 class _LanguageIndex:
@@ -18,6 +16,7 @@ class _LanguageIndex:
         self.chunks = chunks
         self.language = language
         self.vocab: dict[str, int] = {}
+        self.codes = np.asarray([c.ngr for c in chunks])
         rows, cols, tfs, lengths = [], [], [], []
         for doc_id, chunk in enumerate(chunks):
             tokens = tokenize(chunk.embedding_text, language)
@@ -38,7 +37,7 @@ class _LanguageIndex:
             (weights, (rows, cols)), shape=(n_docs, len(self.vocab)), dtype=np.float32
         )
 
-    def search(self, query: str, k: int) -> list[Hit]:
+    def search(self, query: str, k: int, code: str | None = None) -> list[Hit]:
         query = expand_abbreviations(query, self.language)
         term_ids = [self.vocab[t] for t in tokenize(query, self.language) if t in self.vocab]
         if not term_ids:
@@ -47,6 +46,8 @@ class _LanguageIndex:
         ids = list(counts)
         scores = self.matrix[:, ids] @ np.asarray([counts[i] for i in ids], dtype=np.float32)
         scores = np.asarray(scores).ravel()
+        if code is not None:
+            scores = np.where(self.codes == code, scores, 0.0)
         k = min(k, int(np.count_nonzero(scores)))
         if k == 0:
             return []
@@ -64,6 +65,8 @@ class BM25Searcher:
             subset = [c for c in chunks if c.language == lang]
             self._indexes[lang] = _LanguageIndex(subset, lang, k1, b)
 
-    def search(self, query: str, language: Language, k: int = 10) -> list[Hit]:
+    def search(
+        self, query: str, language: Language, k: int = 10, code: str | None = None
+    ) -> list[Hit]:
         index = self._indexes.get(language)
-        return index.search(query, k) if index else []
+        return index.search(query, k, code) if index else []

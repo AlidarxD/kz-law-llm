@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kz-law-retrieval"
+version = "0.1.0"
+description = "Hybrid retrieval (BM25 + multilingual-e5 ONNX, RRF, cross-encoder rerank) over Kazakhstan legislation"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Alidar" }]
+dependencies = [
+    "pydantic>=2.6",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "PyStemmer>=2.2",
+]
+
+[project.optional-dependencies]
+# Dense search and reranking (ONNX Runtime via fastembed, Qdrant)
+dense = ["fastembed>=0.7", "qdrant-client>=1.12"]
+dev = ["pytest>=8.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kz_law_retrieval"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

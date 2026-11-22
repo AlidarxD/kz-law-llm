@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from kzlaw.corpus import Language
+from kz_law_retrieval.types import Language
 
 WORD_RE = re.compile(r"\w+", re.UNICODE)
 KAZAKH_LETTERS = re.compile(r"[әғқңөұүһі]", re.IGNORECASE)

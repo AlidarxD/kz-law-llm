@@ -72,10 +72,9 @@ def index_build_cmd(
     force: bool = typer.Option(False, help="Recompute cached embeddings"),
 ) -> None:
     """Embed all chunks with an ONNX model and load them into Qdrant."""
-    from kzlaw.retrieval.chunks import load_chunks
-    from kzlaw.retrieval.dense import build_collection, compute_embeddings, make_client
-    from kzlaw.retrieval.embeddings import MODELS, Embedder
-    from kzlaw.retrieval.factory import collection_name
+    from kz_law_retrieval import collection_name, load_chunks
+    from kz_law_retrieval.dense import build_collection, compute_embeddings, make_client
+    from kz_law_retrieval.embeddings import MODELS, Embedder
 
     settings = get_settings()
     key = model or settings.embedding_model
@@ -95,8 +94,9 @@ def search_cmd(
     k: int = 5,
 ) -> None:
     """Search the corpus; prints the top articles with links."""
-    from kzlaw.retrieval.factory import build_searcher
-    from kzlaw.retrieval.text import detect_language
+    from kz_law_retrieval import detect_language
+
+    from kzlaw.retrieval import build_searcher
 
     searcher = build_searcher(method, get_settings(), model)
     for i, hit in enumerate(searcher.search(query, detect_language(query), k), start=1):
@@ -118,7 +118,7 @@ def eval_retrieval_cmd(
     from pathlib import Path
 
     from kzlaw.evaluation.retrieval import evaluate, load_questions
-    from kzlaw.retrieval.factory import build_searcher
+    from kzlaw.retrieval import build_searcher
 
     settings = get_settings()
     qs = load_questions(Path(questions))
@@ -155,10 +155,11 @@ def ask_cmd(
     show_sources: bool = typer.Option(False, help="Print the articles given to the model"),
 ) -> None:
     """Answer a question from the legislation, with citations of articles."""
+    from kz_law_retrieval import detect_language
+
     from kzlaw.generation.answer import build_sources, format_answer, generate_answer
     from kzlaw.llm import get_llm
-    from kzlaw.retrieval.factory import build_searcher
-    from kzlaw.retrieval.text import detect_language
+    from kzlaw.retrieval import build_searcher
 
     settings = get_settings()
     lang = detect_language(question)
@@ -187,7 +188,7 @@ def eval_contexts_cmd(
     from pathlib import Path
 
     from kzlaw.evaluation.generation import build_contexts
-    from kzlaw.retrieval.factory import build_searcher
+    from kzlaw.retrieval import build_searcher
 
     searcher = build_searcher(method, get_settings(), model)
     files = [Path(p.strip()) for p in questions.split(",") if p.strip()]

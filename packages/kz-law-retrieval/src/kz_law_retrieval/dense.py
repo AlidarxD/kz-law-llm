@@ -1,7 +1,7 @@
 """Dense retrieval: passage embeddings cached on disk, served from Qdrant.
 
 Qdrant runs embedded (local file storage) by default, or as a server when
-KZLAW_QDRANT_URL is set (docker compose). One collection per embedding model; the
+a Qdrant URL is configured. One collection per embedding model; the
 language is a payload field used as a filter.
 """
 
@@ -13,10 +13,8 @@ from pathlib import Path
 import numpy as np
 from qdrant_client import QdrantClient, models
 
-from kzlaw.corpus import Language
-from kzlaw.ingest.models import Chunk
-from kzlaw.retrieval.embeddings import Embedder
-from kzlaw.retrieval.types import Hit
+from kz_law_retrieval.embeddings import Embedder
+from kz_law_retrieval.types import Chunk, Hit, Language
 
 log = logging.getLogger(__name__)
 
@@ -62,6 +60,7 @@ def build_collection(
         name, vectors_config=models.VectorParams(size=dim, distance=models.Distance.COSINE)
     )
     client.create_payload_index(name, "language", models.PayloadSchemaType.KEYWORD)
+    client.create_payload_index(name, "ngr", models.PayloadSchemaType.KEYWORD)
     point_id = 0
     for lang, matrix in vectors.items():
         subset = [c for c in chunks if c.language == lang]
@@ -87,17 +86,18 @@ class DenseSearcher:
         self.collection = collection
         self.name = f"dense:{embedder.model.key}"
 
-    def search(self, query: str, language: Language, k: int = 10) -> list[Hit]:
+    def search(
+        self, query: str, language: Language, k: int = 10, code: str | None = None
+    ) -> list[Hit]:
         vector = self.embedder.embed_queries([query])[0]
+        must = [models.FieldCondition(key="language", match=models.MatchValue(value=language))]
+        if code is not None:
+            must.append(models.FieldCondition(key="ngr", match=models.MatchValue(value=code)))
         result = self.client.query_points(
             self.collection,
             query=vector.tolist(),
             limit=k,
-            query_filter=models.Filter(
-                must=[
-                    models.FieldCondition(key="language", match=models.MatchValue(value=language))
-                ]
-            ),
+            query_filter=models.Filter(must=must),
             with_payload=True,
         )
         return [Hit(Chunk.model_validate(p.payload), float(p.score)) for p in result.points]

@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from kz_law_retrieval import Hit
+
 from kzlaw.corpus import Language
 from kzlaw.generation.prompts import REFUSAL, USER_TEMPLATE, system_prompt
 from kzlaw.llm.base import LLMProvider, LLMResponse
-from kzlaw.retrieval.types import Hit
 
 CITATION_RE = re.compile(r"\[(\d{1,2})\]")
 
