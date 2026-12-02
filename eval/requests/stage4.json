@@ -1,0 +1,5 @@
+{
+  "model": "gemini-2.5-flash",
+  "pause": 7,
+  "note": "Stage 4: Gemini vs Claude on stored contexts, LLM-judged faithfulness"
+}

@@ -1,0 +1,85 @@
+# Stage 4 evaluation with a Gemini API key kept in the repository secret GOOGLE_API_KEY.
+# The key is only exposed to this job's environment; GitHub masks it in logs and does not give
+# it to workflows triggered from forks.
+#
+# Run it from the Actions tab (Run workflow), or by pushing a change to eval/requests/*.json.
+name: Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Gemini model that answers and judges
+        default: gemini-2.5-flash
+      pause:
+        description: Seconds between API calls (free tier is rate limited)
+        default: "7"
+  push:
+    branches: [main]
+    paths: ["eval/requests/*.json"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e '.[gemini]'
+
+      - name: Parameters
+        id: params
+        run: |
+          if [ -z "$GOOGLE_API_KEY" ]; then echo "::error::secret GOOGLE_API_KEY is not set"; exit 1; fi
+          model="${{ inputs.model }}"; pause="${{ inputs.pause }}"
+          if [ -z "$model" ]; then
+            req=$(ls -t eval/requests/*.json | head -1)
+            model=$(python -c "import json,sys; print(json.load(open('$req')).get('model','gemini-2.5-flash'))")
+            pause=$(python -c "import json,sys; print(json.load(open('$req')).get('pause',7))")
+          fi
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "pause=$pause" >> "$GITHUB_OUTPUT"
+          echo "model=$model pause=$pause"
+          python scripts/list_gemini_models.py | head -40 || true
+
+      - name: Generation (Gemini on the stored contexts)
+        env:
+          KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
+        run: kzlaw eval generation --provider gemini --pause ${{ steps.params.outputs.pause }}
+
+      - name: Faithfulness of the Gemini answers
+        env:
+          KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
+        run: |
+          kzlaw eval faithfulness "eval/results/generation_${KZLAW_GEMINI_MODEL}.json" \
+            --judge gemini --pause ${{ steps.params.outputs.pause }}
+
+      - name: Faithfulness of the Claude answers (same judge)
+        env:
+          KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
+        run: |
+          kzlaw eval faithfulness eval/results/generation_claude-haiku-5-5_v2.json \
+            --judge gemini --pause ${{ steps.params.outputs.pause }}
+
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "Alidar Toleubay"
+          git config user.email "toleubayalidar@gmail.com"
+          git add eval/results/generation_*.json eval/results/faithfulness_*.json
+          if git diff --cached --quiet; then echo "no results to commit"; exit 0; fi
+          git commit -m "eval: Gemini generation and LLM-judged faithfulness (${{ steps.params.outputs.model }})"
+          git pull --rebase origin main
+          git push origin HEAD:main
