@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: Gemini model that answers and judges
-        default: gemini-2.5-flash
+        description: Gemini model that answers and judges (first available of a list)
+        default: gemini-3.5-flash gemini-3.1-flash-lite gemini-2.5-flash-lite
       pause:
         description: Seconds between API calls (free tier is rate limited)
         default: "7"
@@ -43,16 +43,16 @@ jobs:
         id: params
         run: |
           if [ -z "$GOOGLE_API_KEY" ]; then echo "::error::secret GOOGLE_API_KEY is not set"; exit 1; fi
-          model="${{ inputs.model }}"; pause="${{ inputs.pause }}"
-          if [ -z "$model" ]; then
+          candidates="${{ inputs.model }}"; pause="${{ inputs.pause }}"
+          if [ -z "$candidates" ]; then
             req=$(ls -t eval/requests/*.json | head -1)
-            model=$(python -c "import json,sys; print(json.load(open('$req')).get('model','gemini-2.5-flash'))")
-            pause=$(python -c "import json,sys; print(json.load(open('$req')).get('pause',7))")
+            candidates=$(python -c "import json; print(' '.join(json.load(open('$req'))['models']))")
+            pause=$(python -c "import json; print(json.load(open('$req')).get('pause', 7))")
           fi
+          model=$(python scripts/pick_gemini_model.py $candidates)
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "pause=$pause" >> "$GITHUB_OUTPUT"
           echo "model=$model pause=$pause"
-          python scripts/list_gemini_models.py | head -40 || true
 
       - name: Generation (Gemini on the stored contexts)
         env:
@@ -78,7 +78,7 @@ jobs:
         run: |
           git config user.name "Alidar Toleubay"
           git config user.email "toleubayalidar@gmail.com"
-          git add eval/results/generation_*.json eval/results/faithfulness_*.json
+          git add -A eval/results
           if git diff --cached --quiet; then echo "no results to commit"; exit 0; fi
           git commit -m "eval: Gemini generation and LLM-judged faithfulness (${{ steps.params.outputs.model }})"
           git pull --rebase origin main
