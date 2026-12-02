@@ -56,7 +56,7 @@ jobs:
           echo
           # No corpus has been ingested in CI: the API is up and says what is missing.
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/readyz)" = 503
-          test "$(curl -s -o /dev/null -w '%{http_code}' 'localhost:8080/v1/search?q=отпуск')" = 503
+          test "$(curl -s -o /dev/null -w '%{http_code}' -G localhost:8080/v1/search --data-urlencode q=отпуск)" = 503
           curl -fs localhost:8080/ | grep -q "KZ Law RAG"
           # Job API: refused without the token; with it, the job state is read from Redis.
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/v1/jobs/ingest)" = 401
