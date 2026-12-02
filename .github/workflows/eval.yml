@@ -1,11 +1,13 @@
-# Stage 4 evaluation with a Gemini API key kept in the repository secret GOOGLE_API_KEY.
-# The key is only exposed to this job's environment; GitHub masks it in logs and does not give
-# it to workflows triggered from forks.
+# Stage 4 evaluation: Gemini answers on the stored contexts, and faithfulness of the Claude and
+# Gemini answers judged crosswise by both a Claude and a Gemini judge (a judge may favour its
+# own model family; with both judges on both systems that bias shows up instead of hiding).
 #
-# The free Gemini tier is rate limited and its models are often overloaded, so the run is
-# resumable: every answer and judgement is checkpointed and committed, steps whose report
-# already exists are skipped, and a schedule retries every three hours until all reports are in.
-# Run it from the Actions tab, by pushing eval/requests/*.json, or let the schedule pick it up.
+# API keys come from repository secrets (GOOGLE_API_KEY, CLAUDE); they reach only this job's
+# environment, are masked in logs and are not given to workflows from forks.
+#
+# Free-tier Gemini is rate limited and often overloaded, so everything is resumable: answers
+# and judgements are checkpointed and committed after every run, finished reports are skipped,
+# and a schedule retries every three hours until all reports exist.
 name: Eval
 
 on:
@@ -26,9 +28,11 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 240
     env:
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.CLAUDE }}
+      CLAUDE_ANSWERS: eval/results/generation_claude-haiku-5-5_v2.json
     steps:
       - uses: actions/checkout@v4
 
@@ -36,14 +40,22 @@ jobs:
         id: plan
         run: |
           req=$(ls -t eval/requests/*.json | head -1)
-          model=$(jq -r .model "$req"); pause=$(jq -r '.pause // 7' "$req")
-          gen="eval/results/generation_${model}.json"
-          fg="eval/results/faithfulness_${model}_by_${model}.json"
-          fc="eval/results/faithfulness_claude-haiku-5-5_by_${model}.json"
-          { echo "model=$model"; echo "pause=$pause"; echo "gen=$gen"; echo "fg=$fg"; echo "fc=$fc"; } >> "$GITHUB_OUTPUT"
-          if [ -f "$gen" ] && [ -f "$fg" ] && [ -f "$fc" ]; then
-            echo "done=true" >> "$GITHUB_OUTPUT"; echo "All reports for $model exist."
-          fi
+          gm=$(jq -r .gemini_model "$req"); cj=$(jq -r .claude_judge "$req"); pause=$(jq -r '.pause // 7' "$req")
+          r=eval/results
+          {
+            echo "gm=$gm"; echo "cj=$cj"; echo "pause=$pause"
+            echo "gen=$r/generation_${gm}.json"
+            echo "cc=$r/faithfulness_claude-haiku-5-5_by_${cj}.json"
+            echo "gc=$r/faithfulness_${gm}_by_${cj}.json"
+            echo "cg=$r/faithfulness_claude-haiku-5-5_by_${gm}.json"
+            echo "gg=$r/faithfulness_${gm}_by_${gm}.json"
+          } >> "$GITHUB_OUTPUT"
+          missing=0
+          for f in generation_${gm} faithfulness_claude-haiku-5-5_by_${cj} faithfulness_${gm}_by_${cj} \
+                   faithfulness_claude-haiku-5-5_by_${gm} faithfulness_${gm}_by_${gm}; do
+            [ -f "$r/$f.json" ] && echo "done:    $f" || { echo "missing: $f"; missing=1; }
+          done
+          [ $missing = 0 ] && echo "done=true" >> "$GITHUB_OUTPUT" || true
 
       - uses: actions/setup-python@v5
         if: steps.plan.outputs.done != 'true'
@@ -51,43 +63,58 @@ jobs:
           python-version: "3.12"
           cache: pip
       - if: steps.plan.outputs.done != 'true'
-        run: pip install -e '.[gemini]'
+        run: pip install -e '.[llm]'
 
-      - name: Check the model is available
-        id: probe
-        if: steps.plan.outputs.done != 'true'
+      - name: Claude judges the Claude answers
+        if: >-
+          steps.plan.outputs.done != 'true' && env.ANTHROPIC_API_KEY != ''
+          && hashFiles(steps.plan.outputs.cc) == ''
+        timeout-minutes: 40
         run: |
-          if [ -z "$GOOGLE_API_KEY" ]; then echo "::error::secret GOOGLE_API_KEY is not set"; exit 1; fi
-          if python scripts/pick_gemini_model.py "${{ steps.plan.outputs.model }}"; then
+          kzlaw eval faithfulness "$CLAUDE_ANSWERS" \
+            --judge anthropic --judge-model ${{ steps.plan.outputs.cj }}
+
+      - name: Check Gemini is available
+        id: probe
+        if: steps.plan.outputs.done != 'true' && env.GOOGLE_API_KEY != ''
+        run: |
+          if python scripts/pick_gemini_model.py "${{ steps.plan.outputs.gm }}"; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::${{ steps.plan.outputs.model }} is unavailable now; the schedule retries later."
+            echo "::notice::${{ steps.plan.outputs.gm }} is unavailable now; the schedule retries later."
           fi
 
-      - name: Generation (Gemini on the stored contexts)
+      - name: Gemini answers the questions
         if: steps.probe.outputs.ok == 'true' && hashFiles(steps.plan.outputs.gen) == ''
         timeout-minutes: 50
         env:
-          KZLAW_GEMINI_MODEL: ${{ steps.plan.outputs.model }}
+          KZLAW_GEMINI_MODEL: ${{ steps.plan.outputs.gm }}
         run: kzlaw eval generation --provider gemini --pause ${{ steps.plan.outputs.pause }}
 
-      - name: Faithfulness of the Gemini answers
-        if: steps.probe.outputs.ok == 'true' && hashFiles(steps.plan.outputs.fg) == ''
-        timeout-minutes: 50
-        env:
-          KZLAW_GEMINI_MODEL: ${{ steps.plan.outputs.model }}
+      - name: Claude judges the Gemini answers
+        if: >-
+          always() && env.ANTHROPIC_API_KEY != '' && hashFiles(steps.plan.outputs.gen) != ''
+          && hashFiles(steps.plan.outputs.gc) == ''
+        timeout-minutes: 40
         run: |
           kzlaw eval faithfulness ${{ steps.plan.outputs.gen }} \
-            --judge gemini --pause ${{ steps.plan.outputs.pause }}
+            --judge anthropic --judge-model ${{ steps.plan.outputs.cj }}
 
-      - name: Faithfulness of the Claude answers (same judge)
-        if: steps.probe.outputs.ok == 'true' && hashFiles(steps.plan.outputs.fc) == ''
+      - name: Gemini judges the Claude answers
+        if: always() && steps.probe.outputs.ok == 'true' && hashFiles(steps.plan.outputs.cg) == ''
         timeout-minutes: 50
-        env:
-          KZLAW_GEMINI_MODEL: ${{ steps.plan.outputs.model }}
         run: |
-          kzlaw eval faithfulness eval/results/generation_claude-haiku-5-5_v2.json \
-            --judge gemini --pause ${{ steps.plan.outputs.pause }}
+          kzlaw eval faithfulness "$CLAUDE_ANSWERS" --judge gemini \
+            --judge-model ${{ steps.plan.outputs.gm }} --pause ${{ steps.plan.outputs.pause }}
+
+      - name: Gemini judges the Gemini answers
+        if: >-
+          always() && steps.probe.outputs.ok == 'true' && hashFiles(steps.plan.outputs.gen) != ''
+          && hashFiles(steps.plan.outputs.gg) == ''
+        timeout-minutes: 50
+        run: |
+          kzlaw eval faithfulness ${{ steps.plan.outputs.gen }} --judge gemini \
+            --judge-model ${{ steps.plan.outputs.gm }} --pause ${{ steps.plan.outputs.pause }}
 
       # Also after a failure or a step timeout: the .partial.jsonl checkpoints let the next run
       # continue where this one stopped.
@@ -98,6 +125,6 @@ jobs:
           git config user.email "toleubayalidar@gmail.com"
           git add -A eval/results
           if git diff --cached --quiet; then echo "no results to commit"; exit 0; fi
-          git commit -m "eval: Gemini generation and LLM-judged faithfulness (${{ steps.plan.outputs.model }})"
+          git commit -m "eval: stage 4 results (Gemini ${{ steps.plan.outputs.gm }}, judge ${{ steps.plan.outputs.cj }})"
           git pull --rebase origin main
           git push origin HEAD:main

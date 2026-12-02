@@ -1,5 +1,6 @@
 {
-  "model": "gemini-3.1-flash-lite",
+  "gemini_model": "gemini-3.1-flash-lite",
+  "claude_judge": "claude-sonnet-5-5",
   "pause": 6,
-  "note": "Stage 4: Gemini vs Claude on stored contexts, LLM-judged faithfulness. A lite model: the free daily quota of gemini-3.5-flash covers ~10 calls."
+  "note": "Stage 4: Gemini vs Claude on stored contexts; faithfulness judged crosswise by Claude Sonnet and Gemini. Lite Gemini: the free daily quota of gemini-3.5-flash covers ~10 calls."
 }
