@@ -144,6 +144,8 @@ def judge_answer(
         reply = judge.generate(prompt, system=JUDGE_SYSTEM, temperature=0.0, max_tokens=max_tokens)
         claims = parse_judgement(reply.text)
     except Exception as exc:  # judge failure is recorded, not fatal for the run
+        if type(exc).__name__ == "QuotaExhausted":
+            raise  # nothing more can be judged today; the checkpoint keeps what is done
         return Judgement(
             context.id,
             context.lang,

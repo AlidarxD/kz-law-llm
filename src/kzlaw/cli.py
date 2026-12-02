@@ -232,9 +232,22 @@ def eval_generation_cmd(
     records = load_contexts(Path(contexts))
     if limit:
         records = records[:limit]
-    results = run_generation(llm, records, max_tokens=get_settings().llm_max_tokens, pause_s=pause)
-    summary = summarize(results, llm.model)
     path = Path(out or f"eval/results/generation_{llm.model}.json")
+    results = run_generation(
+        llm,
+        records,
+        max_tokens=get_settings().llm_max_tokens,
+        pause_s=pause,
+        checkpoint=path.with_suffix(".partial.jsonl"),
+        progress=lambda msg: console.print(msg, highlight=False, markup=False),
+    )
+    if len(results) < len(records):
+        console.print(
+            f"[yellow]{len(records) - len(results)} questions failed; rerun to resume "
+            f"from {path.with_suffix('.partial.jsonl')}[/yellow]"
+        )
+        raise typer.Exit(1)
+    summary = summarize(results, llm.model)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model": llm.model,
@@ -281,7 +294,7 @@ def eval_faithfulness_cmd(
         calibration=calibration,
         pause_s=pause,
         checkpoint=path.with_suffix(".partial.jsonl"),
-        progress=lambda msg: console.print(msg, highlight=False),
+        progress=lambda msg: console.print(msg, highlight=False, markup=False),
     )
     summary = summarize_faithfulness(judgements)
     path.parent.mkdir(parents=True, exist_ok=True)

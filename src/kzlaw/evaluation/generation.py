@@ -135,7 +135,17 @@ def run_generation(
         if rec.id in done:
             results.append(done[rec.id])
             continue
-        answer = generate_answer(rec.question, rec.lang, rec.sources, llm, max_tokens=max_tokens)
+        try:
+            answer = generate_answer(
+                rec.question, rec.lang, rec.sources, llm, max_tokens=max_tokens
+            )
+        except Exception as exc:
+            if checkpoint is None or type(exc).__name__ == "QuotaExhausted":
+                raise
+            # Left out of the checkpoint: the next run retries it.
+            if progress:
+                progress(f"[{i}/{len(contexts)}] {rec.id} FAILED {type(exc).__name__}: {exc}"[:300])
+            continue
         cited = [s.key for s in answer.cited_sources]
         results.append(
             GenerationResult(
