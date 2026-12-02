@@ -27,6 +27,8 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.0, 10.0),
     "gemini-2.5-flash": (0.30, 2.50),  # paid tier; the free tier costs nothing within its quota
+    "gemini-3.1-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash": (0.30, 2.50),
 }
 
 

@@ -59,3 +59,25 @@ def test_gives_up_after_max_retries():
     with pytest.raises(errors.APIError):
         p.generate("q")
     assert p._client.models.calls == 4
+
+
+class ReadTimeout(Exception):
+    pass
+
+
+def test_transport_timeouts_are_retried_other_exceptions_are_not():
+    p = provider([ReadTimeout("stalled"), Resp()])
+    assert p.generate("q").text == "ok"
+    p = provider([KeyError("bug")])
+    with pytest.raises(KeyError):
+        p.generate("q")
+
+
+def test_daily_quota_stops_instead_of_sleeping_for_hours():
+    from kzlaw.llm.gemini import QuotaExhausted
+
+    body = {"error": {"code": 429, "details": [{"retryDelay": "61662s"}]}}
+    p = provider([api_error(429, body), Resp()])
+    with pytest.raises(QuotaExhausted, match="61663s"):
+        p.generate("q")
+    assert p.slept == []

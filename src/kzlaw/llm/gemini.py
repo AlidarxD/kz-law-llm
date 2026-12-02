@@ -10,6 +10,11 @@ from kzlaw.llm.base import LLMResponse
 log = logging.getLogger(__name__)
 
 RETRYABLE = {429, 500, 502, 503, 504}
+MAX_WAIT_S = 300  # a longer suggested delay means the daily quota is spent, not a busy minute
+
+
+class QuotaExhausted(RuntimeError):
+    pass
 
 
 def _retry_delay(exc: Exception, attempt: int) -> float:
@@ -21,14 +26,24 @@ def _retry_delay(exc: Exception, attempt: int) -> float:
 class GeminiProvider:
     name = "gemini"
 
-    def __init__(self, model: str, api_key: str | None = None, max_retries: int = 6) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        max_retries: int = 6,
+        timeout_s: float = 120.0,
+    ) -> None:
         try:
             from google import genai
         except ImportError as e:  # pragma: no cover
             raise ImportError("pip install 'kzlaw[gemini]'") from e
         self._genai = genai
         self.model = model
-        self._client = genai.Client(api_key=api_key or os.environ["GOOGLE_API_KEY"])
+        self._client = genai.Client(
+            api_key=api_key or os.environ["GOOGLE_API_KEY"],
+            # Without a timeout a stalled connection blocks a run indefinitely.
+            http_options=genai.types.HttpOptions(timeout=int(timeout_s * 1000)),
+        )
         self._max_retries = max_retries
         self._sleep = time.sleep
 
@@ -66,10 +81,18 @@ class GeminiProvider:
                 return self._client.models.generate_content(
                     model=self.model, contents=prompt, config=config
                 )
-            except self._genai.errors.APIError as exc:
-                if exc.code not in RETRYABLE or attempt == self._max_retries:
+            except Exception as exc:
+                if isinstance(exc, self._genai.errors.APIError):
+                    retryable, what = exc.code in RETRYABLE, str(exc.code)
+                else:  # transport timeouts come from the HTTP client, not as APIError
+                    retryable, what = "timeout" in type(exc).__name__.lower(), type(exc).__name__
+                if not retryable or attempt == self._max_retries:
                     raise
                 delay = _retry_delay(exc, attempt)
-                log.warning("Gemini %s, retry %d in %.0fs", exc.code, attempt + 1, delay)
+                if delay > MAX_WAIT_S:
+                    raise QuotaExhausted(
+                        f"{self.model}: quota exhausted, the API asks to wait {delay:.0f}s"
+                    ) from exc
+                log.warning("Gemini %s, retry %d in %.0fs", what, attempt + 1, delay)
                 self._sleep(delay)
         raise AssertionError("unreachable")

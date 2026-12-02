@@ -28,7 +28,7 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
     steps:
@@ -55,11 +55,13 @@ jobs:
           echo "model=$model pause=$pause"
 
       - name: Generation (Gemini on the stored contexts)
+        timeout-minutes: 50
         env:
           KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
         run: kzlaw eval generation --provider gemini --pause ${{ steps.params.outputs.pause }}
 
       - name: Faithfulness of the Gemini answers
+        timeout-minutes: 50
         env:
           KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
         run: |
@@ -67,12 +69,15 @@ jobs:
             --judge gemini --pause ${{ steps.params.outputs.pause }}
 
       - name: Faithfulness of the Claude answers (same judge)
+        timeout-minutes: 50
         env:
           KZLAW_GEMINI_MODEL: ${{ steps.params.outputs.model }}
         run: |
           kzlaw eval faithfulness eval/results/generation_claude-haiku-5-5_v2.json \
             --judge gemini --pause ${{ steps.params.outputs.pause }}
 
+      # Also after a failure or a step timeout: the .partial.jsonl checkpoints let the next run
+      # continue where this one stopped.
       - name: Commit results
         if: always()
         run: |
