@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KZ Law RAG</title>
+<style>
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --accent:#0b5cad; --bg:#fafafa; --warn:#8a5a00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  form { display:flex; gap:8px; }
+  textarea { flex:1; resize:vertical; min-height:56px; padding:12px 14px; font:inherit; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:transparent; }
+  button { padding:0 20px; font:inherit; font-weight:600; color:#fff; background:var(--accent); border:0; border-radius:10px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .examples { margin:10px 0 0; font-size:14px; color:var(--muted); }
+  .examples a { color:var(--accent); text-decoration:none; margin-right:12px; cursor:pointer; }
+  #out { margin-top:32px; }
+  .answer { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px 22px; white-space:pre-wrap; }
+  .answer.refused { border-color:#f0d9a8; background:#fffaf0; }
+  .cite { color:var(--accent); font-weight:600; text-decoration:none; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:28px 0 10px; }
+  ol { margin:0; padding-left:22px; }
+  li { margin:6px 0; }
+  li.cited { font-weight:600; }
+  li a { color:var(--fg); }
+  .meta, .note { font-size:13px; color:var(--muted); margin-top:12px; }
+  .error { color:#b00020; }
+</style>
+</head>
+<body>
+<main>
+  <h1>KZ Law RAG</h1>
+  <p class="sub">Вопросы по законодательству Казахстана на русском или казахском. Ответ строится только по текущей редакции статей и ссылается на них.</p>
+  <form id="f">
+    <textarea id="q" maxlength="1000" placeholder="Например: Сколько дней отпуска положено работнику?" required></textarea>
+    <button id="go" type="submit">Спросить</button>
+  </form>
+  <p class="examples">
+    <a data-q="Можно ли пить пиво в парке?">пиво в парке</a>
+    <a data-q="Как оплачивается сверхурочная работа?">сверхурочные</a>
+    <a data-q="Жыл сайынғы еңбек демалысы неше күн?">демалыс (қаз.)</a>
+  </p>
+  <div id="out" aria-live="polite"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, children = []) => {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const c of children) node.append(c);
+  return node;
+};
+
+document.querySelectorAll(".examples a").forEach((a) =>
+  a.addEventListener("click", () => { $("q").value = a.dataset.q; $("f").requestSubmit(); })
+);
+
+// Answer text comes from an LLM: it is only ever inserted as text nodes, never as HTML.
+function renderAnswer(text, sources) {
+  const byIndex = new Map(sources.map((s) => [s.index, s]));
+  const box = el("div", { className: "answer" });
+  let last = 0;
+  for (const m of text.matchAll(/\[(\d{1,2})\]/g)) {
+    box.append(text.slice(last, m.index));
+    const s = byIndex.get(Number(m[1]));
+    box.append(s ? el("a", { className: "cite", href: s.url, target: "_blank", rel: "noopener", textContent: m[0], title: `${s.law_title} — ${s.heading}` }) : m[0]);
+    last = m.index + m[0].length;
+  }
+  box.append(text.slice(last));
+  return box;
+}
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = $("q").value.trim();
+  if (!question) return;
+  $("go").disabled = true;
+  $("out").replaceChildren(el("p", { className: "meta", textContent: "Ищу статьи и формирую ответ…" }));
+  try {
+    const r = await fetch("/v1/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${r.status}`);
+    const cited = new Set(data.citations.map((c) => c.index));
+    const answer = renderAnswer(data.answer, data.sources);
+    if (data.refused) answer.classList.add("refused");
+    const list = el("ol", {}, data.sources.map((s) =>
+      el("li", { className: cited.has(s.index) ? "cited" : "", value: s.index }, [
+        el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: `${s.law_title} — ${s.heading}` }),
+      ])
+    ));
+    $("out").replaceChildren(
+      answer,
+      el("h2", { textContent: "Источники" }), list,
+      el("p", { className: "meta", textContent: `${data.model ?? ""} · ${(data.latency_ms / 1000).toFixed(1)} с` }),
+      el("p", { className: "note", textContent: data.disclaimer }),
+    );
+  } catch (err) {
+    $("out").replaceChildren(el("p", { className: "error", textContent: `Ошибка: ${err.message}` }));
+  } finally {
+    $("go").disabled = false;
+  }
+});
+</script>
+</body>
+</html>

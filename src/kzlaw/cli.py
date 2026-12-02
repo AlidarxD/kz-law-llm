@@ -72,18 +72,8 @@ def index_build_cmd(
     force: bool = typer.Option(False, help="Recompute cached embeddings"),
 ) -> None:
     """Embed all chunks with an ONNX model and load them into Qdrant."""
-    from kz_law_retrieval import collection_name, load_chunks
-    from kz_law_retrieval.dense import build_collection, compute_embeddings, make_client
-    from kz_law_retrieval.embeddings import MODELS, Embedder
-
-    settings = get_settings()
-    key = model or settings.embedding_model
-    chunks = load_chunks(settings.chunks_dir)
-    embedder = Embedder(MODELS[key], settings.models_cache_dir, settings.onnx_threads)
-    vectors = compute_embeddings(embedder, chunks, settings.data_dir, force=force)
-    client = make_client(settings.data_dir, settings.qdrant_url)
-    build_collection(client, collection_name(key), chunks, vectors)
-    console.print(f"[green]{collection_name(key)}: {len(chunks)} chunks indexed[/green]")
+    name, n = pipeline.build_index(get_settings(), model, force=force)
+    console.print(f"[green]{name}: {n} chunks indexed[/green]")
 
 
 @app.command("search")
@@ -173,6 +163,26 @@ def ask_cmd(
     )
     console.print(format_answer(answer))
     console.print("\n[dim]Не является юридической консультацией / Заң кеңесі емес.[/dim]")
+
+
+@app.command("serve")
+def serve_cmd(
+    host: str = typer.Option("127.0.0.1", help="Bind address"),
+    port: int = typer.Option(8000, help="Port"),
+    workers: int = typer.Option(1, help="Uvicorn worker processes (each loads the models)"),
+) -> None:
+    """Run the HTTP API and the demo page (http://host:port/, docs at /docs)."""
+    import uvicorn
+
+    uvicorn.run(
+        "kzlaw.api.app:app_factory",
+        factory=True,
+        host=host,
+        port=port,
+        workers=workers,
+        proxy_headers=True,
+        server_header=False,
+    )
 
 
 @eval_app.command("contexts")
