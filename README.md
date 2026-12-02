@@ -5,7 +5,11 @@ Every answer comes only from the current text of the law and cites the exact art
 when the indexed law does not answer the question, the system says so instead of guessing.
 
 [![CI](https://github.com/AlidarxD/kz-law-llm/actions/workflows/ci.yml/badge.svg)](https://github.com/AlidarxD/kz-law-llm/actions/workflows/ci.yml)
+[![Eval](https://github.com/AlidarxD/kz-law-llm/actions/workflows/eval.yml/badge.svg)](https://github.com/AlidarxD/kz-law-llm/actions/workflows/eval.yml)
 · Python 3.10+ · runs on CPU · *not legal advice*
+
+**Stack:** BM25 + multilingual-e5 (ONNX INT8) + RRF + cross-encoder reranking · Qdrant ·
+Claude / Gemini · FastAPI · Celery + Redis · Docker · Kubernetes (Kustomize, kind e2e in CI)
 
 ## Results at a glance
 
@@ -20,6 +24,7 @@ on topics outside the corpus. Retrieval on a 2-core CPU, generation with Claude 
 | Out-of-corpus questions refused | **1.00** |
 | Citations to a source that was not given | **0** |
 | Answerable questions wrongly refused | **0** |
+| Answers with no unsupported or contradicted claim ([LLM judge](#faithfulness-llm-judge), caught 10/10 planted errors) | **0.98** |
 | Cost of the 64-question evaluation run | **$0.04** |
 
 Every remaining error is a retrieval miss, and in 4 of those 5 cases the model refused rather
