@@ -31,7 +31,4 @@ configMapGenerator:
       - KZLAW_API_MAX_CONCURRENCY=2
       - KZLAW_LLM_PROVIDER=gemini
 
-images:
-  - name: kz-law-llm
-    newName: ghcr.io/alidarxd/kz-law-llm
-    newTag: latest
+# The app image is referenced as `kz-law-llm` and pinned by each overlay (images:).

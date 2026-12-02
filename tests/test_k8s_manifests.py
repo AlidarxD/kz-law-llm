@@ -161,3 +161,13 @@ def test_cronjob_uses_a_key_the_secret_provides():
     kind = yaml.safe_load((K8S / "overlays" / "kind" / "kustomization.yaml").read_text())
     literals = kind["secretGenerator"][0]["literals"]
     assert any(lit.startswith(key + "=") for lit in literals)
+
+
+def test_each_overlay_pins_the_app_image():
+    assert "images" not in KUSTOMIZATION  # an overlay rename would no longer match
+    for overlay, tag in (("kind", "ci"), ("prod", None)):
+        k = yaml.safe_load((K8S / "overlays" / overlay / "kustomization.yaml").read_text())
+        (image,) = [i for i in k["images"] if i["name"] == "kz-law-llm"]
+        assert image["newTag"] not in ("", "latest")
+        if tag:
+            assert image["newTag"] == tag
