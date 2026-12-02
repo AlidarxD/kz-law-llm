@@ -62,8 +62,13 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/v1/jobs/ingest)" = 401
           curl -fs localhost:8080/v1/jobs/does-not-exist \
             -H "Authorization: Bearer ci-admin-token-not-a-secret-0000000000" | grep -q PENDING
-          # Worker is connected to the broker.
-          kubectl -n kzlaw exec deploy/worker -- celery -A kzlaw.worker inspect ping --timeout 20
+          # Worker is connected to the broker (it has no readiness probe, so allow it to finish
+          # connecting after the rollout is reported).
+          for i in $(seq 12); do
+            kubectl -n kzlaw exec deploy/worker -- celery -A kzlaw.worker inspect ping --timeout 10 && break
+            [ "$i" = 12 ] && exit 1
+            sleep 5
+          done
 
       - name: Diagnostics
         if: failure()
