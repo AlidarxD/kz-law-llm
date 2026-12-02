@@ -218,6 +218,7 @@ def eval_generation_cmd(
         None, help="Output JSON (default eval/results/generation_<model>.json)"
     ),
     limit: int = typer.Option(0, help="Only the first N questions (0 = all)"),
+    pause: float = typer.Option(0.0, help="Seconds between calls (free-tier rate limits)"),
 ) -> None:
     """Run an LLM on stored contexts; report citation and refusal metrics and cost."""
     import json
@@ -231,7 +232,7 @@ def eval_generation_cmd(
     records = load_contexts(Path(contexts))
     if limit:
         records = records[:limit]
-    results = run_generation(llm, records, max_tokens=get_settings().llm_max_tokens)
+    results = run_generation(llm, records, max_tokens=get_settings().llm_max_tokens, pause_s=pause)
     summary = summarize(results, llm.model)
     path = Path(out or f"eval/results/generation_{llm.model}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,6 +243,47 @@ def eval_generation_cmd(
         "results": [asdict(r) for r in results],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    table = Table("metric", "value")
+    for k, v in summary.items():
+        table.add_row(k, str(v))
+    console.print(table)
+    console.print(f"[green]{path}[/green]")
+
+
+@eval_app.command("faithfulness")
+def eval_faithfulness_cmd(
+    results: str = typer.Argument(..., help="Output of `kzlaw eval generation`"),
+    contexts: str = typer.Option("eval/contexts.jsonl", help="Contexts the answers were built on"),
+    judge: str = typer.Option("gemini", help="Judge provider: gemini | anthropic"),
+    calibration: int = typer.Option(10, help="Answers re-judged with a planted wrong number"),
+    pause: float = typer.Option(0.0, help="Seconds between judge calls (free-tier rate limits)"),
+    limit: int = typer.Option(0, help="Only the first N answers (0 = all)"),
+    out: str = typer.Option(None, help="Default eval/results/faithfulness_<model>_by_<judge>.json"),
+) -> None:
+    """LLM-judged faithfulness: is every claim of an answer supported by the cited articles?"""
+    import json
+    from pathlib import Path
+
+    from kzlaw.evaluation.faithfulness import run_faithfulness, summarize_faithfulness, to_json
+    from kzlaw.evaluation.generation import load_contexts
+    from kzlaw.llm import get_llm
+
+    payload = json.loads(Path(results).read_text(encoding="utf-8"))
+    answers = payload["results"][:limit] if limit else payload["results"]
+    by_id = {c.id: c for c in load_contexts(Path(contexts))}
+    llm = get_llm(judge, get_settings())
+    judgements = run_faithfulness(llm, answers, by_id, calibration=calibration, pause_s=pause)
+    summary = summarize_faithfulness(judgements)
+    path = Path(out or f"eval/results/faithfulness_{payload['model']}_by_{llm.model}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    report = {
+        "answers_from": payload["model"],
+        "judge": llm.model,
+        "results_file": results,
+        "summary": summary,
+        "judgements": to_json(judgements),
+    }
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     table = Table("metric", "value")
     for k, v in summary.items():
         table.add_row(k, str(v))

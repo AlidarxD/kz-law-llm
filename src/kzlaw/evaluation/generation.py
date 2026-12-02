@@ -5,7 +5,7 @@ each question would get, and `kzlaw eval generation` runs an LLM on exactly thos
 keeps LLM comparisons fair (same inputs) and lets generation run on a machine that has an API
 key but not the vector index.
 
-Deterministic metrics only; faithfulness by an LLM judge is stage 4.
+Deterministic metrics only; faithfulness by an LLM judge is in `evaluation.faithfulness`.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from kzlaw.llm.base import LLMProvider
 PRICES = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-sonnet-5-5": (2.0, 10.0),
+    "gemini-2.5-flash": (0.30, 2.50),  # paid tier; the free tier costs nothing within its quota
 }
 
 
