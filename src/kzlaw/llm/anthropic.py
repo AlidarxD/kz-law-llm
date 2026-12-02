@@ -15,8 +15,9 @@ class AnthropicProvider:
         except ImportError as e:  # pragma: no cover
             raise ImportError("pip install 'kzlaw[anthropic]'") from e
         self.model = model
-        # Falls back to the ANTHROPIC_API_KEY environment variable.
-        self._client = anthropic.Anthropic(api_key=api_key)
+        # Falls back to the ANTHROPIC_API_KEY environment variable. The SDK retries rate limits
+        # and overload (429/529/5xx) with backoff; a timeout keeps a stalled call from hanging.
+        self._client = anthropic.Anthropic(api_key=api_key, max_retries=6, timeout=180.0)
         # Recent SDKs/models dropped sampling parameters; pass temperature only if supported.
         params = inspect.signature(self._client.messages.create).parameters
         self._supports_temperature = "temperature" in params

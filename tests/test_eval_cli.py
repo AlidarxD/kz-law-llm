@@ -86,3 +86,21 @@ def test_faithfulness_report(workdir, monkeypatch):
     assert report["summary"]["faithful_answers"] == 1.0
     assert report["summary"]["calibration_n"] == 3
     assert not (workdir / "f.partial.jsonl").exists()
+
+
+def test_judge_model_option_overrides_the_configured_model(workdir, monkeypatch):
+    seen = {}
+
+    def fake_get_llm(provider, settings):
+        seen[provider] = settings.anthropic_model
+        verdict = json.dumps({"claims": []})
+        return FlakyLLM(text=verdict)
+
+    monkeypatch.setattr("kzlaw.llm.get_llm", fake_get_llm)
+    gen = {"model": "m", "results": [{"id": "q0", "refused": False, "answer": "Ответ [1]."}]}
+    (workdir / "gen.json").write_text(json.dumps(gen, ensure_ascii=False))
+    args = ["eval", "faithfulness", "gen.json", "--contexts", "contexts.jsonl"]
+    args += ["--judge", "anthropic", "--judge-model", "claude-sonnet-5-5", "--out", "f.json"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert seen == {"anthropic": "claude-sonnet-5-5"}

@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kzlaw.evaluation.generation import ContextRecord
+from kzlaw.evaluation.generation import PRICES, ContextRecord
 from kzlaw.generation.answer import Source
 from kzlaw.llm.base import LLMProvider
 
@@ -87,6 +87,8 @@ class Judgement:
     error: str | None = None
     perturbed: bool = False
     latency_s: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
 
     def count(self, verdict: str) -> int:
         return sum(c.verdict == verdict for c in self.claims)
@@ -154,7 +156,13 @@ def judge_answer(
             latency_s=time.perf_counter() - start,
         )
     return Judgement(
-        context.id, context.lang, claims, perturbed=perturbed, latency_s=time.perf_counter() - start
+        context.id,
+        context.lang,
+        claims,
+        perturbed=perturbed,
+        latency_s=time.perf_counter() - start,
+        input_tokens=reply.input_tokens or 0,
+        output_tokens=reply.output_tokens or 0,
     )
 
 
@@ -229,7 +237,9 @@ def run_faithfulness(
     return judgements
 
 
-def summarize_faithfulness(judgements: list[Judgement]) -> dict[str, Any]:
+def summarize_faithfulness(
+    judgements: list[Judgement], judge_model: str | None = None
+) -> dict[str, Any]:
     def rate(num: float, den: float) -> float | None:
         return round(num / den, 3) if den else None
 
@@ -257,6 +267,13 @@ def summarize_faithfulness(judgements: list[Judgement]) -> dict[str, Any]:
     for lang in ("rus", "kaz"):
         sub = [j for j in real if j.lang == lang]
         out[f"faithful_answers_{lang}"] = rate(sum(j.faithful for j in sub), len(sub))
+    out["judge_tokens_in"] = sum(j.input_tokens for j in judgements)
+    out["judge_tokens_out"] = sum(j.output_tokens for j in judgements)
+    if judge_model in PRICES:
+        p_in, p_out = PRICES[judge_model]
+        out["judge_cost_usd"] = round(
+            out["judge_tokens_in"] / 1e6 * p_in + out["judge_tokens_out"] / 1e6 * p_out, 4
+        )
     return out
 
 

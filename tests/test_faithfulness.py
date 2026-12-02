@@ -162,3 +162,12 @@ def test_faithfulness_checkpoint_resumes_and_retries_failures(tmp_path):
     second = run_faithfulness(ScriptedJudge(decide), results, ctx, calibration=0, checkpoint=ckpt)
     assert len(calls) == 1  # only the failed judgement is redone
     assert all(j.error is None for j in second)
+
+
+def test_summary_reports_judge_tokens_and_cost():
+    j = Judgement("a", "rus", [Claim("x", [1], "supported", True)], input_tokens=1_000_000)
+    j.output_tokens = 100_000
+    s = summarize_faithfulness([j], "claude-sonnet-5-5")
+    assert (s["judge_tokens_in"], s["judge_tokens_out"]) == (1_000_000, 100_000)
+    assert s["judge_cost_usd"] == 3.0  # 1M x $2 + 0.1M x $10
+    assert "judge_cost_usd" not in summarize_faithfulness([j], "unknown-model")

@@ -269,6 +269,9 @@ def eval_faithfulness_cmd(
     results: str = typer.Argument(..., help="Output of `kzlaw eval generation`"),
     contexts: str = typer.Option("eval/contexts.jsonl", help="Contexts the answers were built on"),
     judge: str = typer.Option("gemini", help="Judge provider: gemini | anthropic"),
+    judge_model: str = typer.Option(
+        None, help="Judge model (default: KZLAW_GEMINI_MODEL / KZLAW_ANTHROPIC_MODEL)"
+    ),
     calibration: int = typer.Option(10, help="Answers re-judged with a planted wrong number"),
     pause: float = typer.Option(0.0, help="Seconds between judge calls (free-tier rate limits)"),
     limit: int = typer.Option(0, help="Only the first N answers (0 = all)"),
@@ -285,7 +288,11 @@ def eval_faithfulness_cmd(
     payload = json.loads(Path(results).read_text(encoding="utf-8"))
     answers = payload["results"][:limit] if limit else payload["results"]
     by_id = {c.id: c for c in load_contexts(Path(contexts))}
-    llm = get_llm(judge, get_settings())
+    settings = get_settings()
+    if judge_model:
+        field = "anthropic_model" if judge == "anthropic" else "gemini_model"
+        settings = settings.model_copy(update={field: judge_model})
+    llm = get_llm(judge, settings)
     path = Path(out or f"eval/results/faithfulness_{payload['model']}_by_{llm.model}.json")
     judgements = run_faithfulness(
         llm,
@@ -296,7 +303,7 @@ def eval_faithfulness_cmd(
         checkpoint=path.with_suffix(".partial.jsonl"),
         progress=lambda msg: console.print(msg, highlight=False, markup=False),
     )
-    summary = summarize_faithfulness(judgements)
+    summary = summarize_faithfulness(judgements, llm.model)
     path.parent.mkdir(parents=True, exist_ok=True)
     report = {
         "answers_from": payload["model"],
