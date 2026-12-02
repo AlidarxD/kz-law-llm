@@ -1,0 +1,23 @@
+# Chunks, BM25 inputs and embedding caches, written by the worker and read by the API.
+# ReadWriteOnce works on a single node (kind, k3s). Multi-node clusters need ReadWriteMany
+# storage (NFS, CephFS, EFS): see overlays/prod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kzlaw-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# ONNX models (e5, bge-reranker), downloaded once and shared.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kzlaw-models
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi

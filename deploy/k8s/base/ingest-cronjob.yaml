@@ -1,0 +1,50 @@
+# Weekly refresh of the legal corpus from Adilet: enqueues the ingest job through the API, so
+# the worker's single-flight lock and job tracking apply. Re-embedding is a separate,
+# deliberate step (POST /v1/jobs/index), because it takes ~50 minutes on 2 cores.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ingest-weekly
+spec:
+  schedule: "17 3 * * 1"  # Monday 03:17
+  timeZone: Asia/Almaty
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: kzlaw-trigger
+            app.kubernetes.io/component: ingest-trigger
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.17.0
+              env:
+                - name: TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: kzlaw-secrets, key: KZLAW_API_ADMIN_TOKEN }
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  curl -fsS -X POST http://api/v1/jobs/ingest
+                  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json"
+                  -d '{"force": true}'
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits: { memory: 32Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }

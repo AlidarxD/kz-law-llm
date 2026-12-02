@@ -1,0 +1,47 @@
+# Local / CI cluster (kind): the image is loaded with `kind load docker-image kz-law-llm:ci`,
+# one API replica, small requests, a throwaway admin token.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+
+images:
+  - name: kz-law-llm
+    newName: kz-law-llm
+    newTag: ci
+
+secretGenerator:
+  - name: kzlaw-secrets
+    namespace: kzlaw
+    options:
+      disableNameSuffixHash: true
+    literals:
+      - KZLAW_API_ADMIN_TOKEN=ci-admin-token-not-a-secret-0000000000
+
+patches:
+  - target: { kind: Deployment, name: "api|worker" }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests
+        value: { cpu: 100m, memory: 256Mi }
+  - target: { kind: Deployment, name: api }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: { kind: HorizontalPodAutoscaler, name: api }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target: { kind: PodDisruptionBudget, name: api }
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 0

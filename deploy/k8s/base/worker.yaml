@@ -1,0 +1,63 @@
+# Celery worker: ingestion and index builds. One replica, one job at a time; Recreate so an
+# update never runs two workers against the same files.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app.kubernetes.io/name: kzlaw
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kzlaw
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kzlaw
+        app.kubernetes.io/component: worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # Long jobs are acked late and redelivered after a crash; give a running one time to finish.
+      terminationGracePeriodSeconds: 300
+      containers:
+        - name: worker
+          image: kz-law-llm
+          args: ["celery", "-A", "kzlaw.worker", "worker", "--concurrency", "1", "--loglevel", "INFO"]
+          envFrom:
+            - configMapRef: { name: kzlaw-config }
+            - secretRef: { name: kzlaw-secrets, optional: true }
+          livenessProbe:
+            exec:
+              command: ["celery", "-A", "kzlaw.worker", "inspect", "ping", "--timeout", "10"]
+            initialDelaySeconds: 30
+            periodSeconds: 120
+            timeoutSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests: { cpu: "1", memory: 2Gi }
+            limits: { memory: 4Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: models, mountPath: /models }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: kzlaw-data }
+        - name: models
+          persistentVolumeClaim: { claimName: kzlaw-models }
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }

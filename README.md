@@ -248,6 +248,75 @@ questions turned out closer to the law's wording than the Russian ones. Generati
 deterministic checks of citations and refusals; they do not verify that every claim follows from
 the cited article (faithfulness). INT8 vs. FP32 was compared on speed, not on retrieval quality.
 
+## Serving
+
+```bash
+pip install -e ".[dense,llm,serve]"
+kzlaw serve                          # http://127.0.0.1:8000 — demo page; OpenAPI docs at /docs
+```
+
+| Endpoint | |
+|---|---|
+| `GET /v1/search?q=…&lang=ru\|kk&code=…&k=5` | articles for a query, no LLM |
+| `POST /v1/ask` `{"question": "…"}` | grounded answer: text, cited articles with links, `refused`, invalid citations, latency |
+| `GET /v1/articles/{code}/{number}?lang=…` | full text of one article |
+| `GET /v1/codes` | acts in the index |
+| `POST /v1/jobs/ingest`, `POST /v1/jobs/index`, `GET /v1/jobs/{id}` | background re-ingestion and re-embedding (admin bearer token; off unless `KZLAW_API_ADMIN_TOKEN` is set) |
+| `GET /healthz`, `GET /readyz` | liveness; readiness reports whether an index is loaded |
+
+- **Blocking work off the event loop.** Retrieval (ONNX on CPU) and the LLM call run in worker
+  threads behind a capacity limiter (`KZLAW_API_MAX_CONCURRENCY`), so a burst queues instead of
+  oversubscribing the CPU with parallel cross-encoder passes.
+- **Errors say what is wrong, not how.** No index → `503` naming the command to run; LLM not
+  configured → `503`; provider failure → `502` without upstream details.
+- **Background jobs** run on Celery with Redis as broker and result store: late acknowledgement
+  (a crashed worker's job is redelivered), prefetch 1, and a Redis lock so only one ingestion or
+  index build runs at a time.
+- The demo page inserts the model's answer as text nodes only (no `innerHTML`), turning `[n]`
+  into links to the cited articles.
+
+## Deployment
+
+### Docker Compose
+
+```bash
+cp .env.example .env                 # LLM API key, KZLAW_API_ADMIN_TOKEN
+docker compose up -d --build         # api, worker, redis, qdrant
+curl -X POST localhost:8000/v1/jobs/ingest -H "Authorization: Bearer $KZLAW_API_ADMIN_TOKEN"
+```
+
+### Kubernetes
+
+Kustomize manifests in [`deploy/k8s`](deploy/k8s): a `base` and two overlays — `kind` (local
+cluster, used by CI) and `prod` (multi-node).
+
+```bash
+kind create cluster --name kzlaw
+docker build -t kz-law-llm:ci . && kind load docker-image kz-law-llm:ci --name kzlaw
+kubectl apply -k deploy/k8s/overlays/kind
+kubectl -n kzlaw port-forward svc/api 8080:80
+```
+
+| Object | Purpose |
+|---|---|
+| `Deployment/api` + `Service` + `HorizontalPodAutoscaler` (CPU 70 %, 2–6 replicas) + `PodDisruptionBudget` | stateless API; rolling updates with `maxUnavailable: 0`, startup/liveness/readiness probes, `preStop` delay so the endpoint is drained before shutdown, topology spread across nodes |
+| `Deployment/worker` (`Recreate`) | Celery worker; one replica, long grace period for running jobs, `celery inspect ping` liveness |
+| `StatefulSet/redis`, `StatefulSet/qdrant` | broker and vector store with persistent volumes |
+| `PersistentVolumeClaim` ×2 | chunks and ONNX models shared by API and worker (`ReadWriteMany` in `prod`) |
+| `CronJob/ingest-weekly` | enqueues a corpus refresh through the API every Monday (Asia/Almaty) |
+| `Ingress` | ingress-nginx with per-IP rate limit; TLS via cert-manager in `prod` |
+| `NetworkPolicy` | default deny; API only from the ingress controller, Redis and Qdrant only from API and worker |
+| `ConfigMap` (generated) / `Secret` | settings; API keys and the admin token are created out of band |
+
+Every pod runs under the **restricted** Pod Security Standard, enforced on the namespace:
+non-root, read-only root filesystem, all capabilities dropped, `RuntimeDefault` seccomp, no
+service-account token, memory limits.
+
+CI checks the manifests three ways: `tests/test_k8s_manifests.py` (selectors, services, volumes,
+secret keys, patch targets, pod security), `kubeconform` against the Kubernetes 1.33 schemas,
+and a **kind** job that builds the image, deploys the overlay into a real cluster, waits for
+every rollout and smoke-tests the API, the Redis-backed job API and the worker.
+
 ## Project layout
 
 ```
@@ -260,7 +329,10 @@ src/kzlaw/
   generation/              prompts, numbered article sources, citation and refusal checks
   evaluation/              retrieval metrics; citation, refusal and cost metrics
   llm/                     provider-agnostic interface: Claude, Gemini
+  api/                     FastAPI app, job queue, demo page
+  worker.py                Celery jobs: ingestion, index builds
   cli.py                   `kzlaw` command
+deploy/k8s/                Kustomize base + kind / prod overlays
 eval/                      question sets, stored contexts, results (JSON)
 scripts/                   README results table, regression metrics
 tests/                     parser, chunker, evaluation and generation tests (fake LLM)
@@ -301,7 +373,8 @@ LLM calls.
 - [ ] **4. Evaluation** — held-out set of 100+ questions, LLM-judged faithfulness, Claude vs.
   Gemini, INT8 vs. FP32 quality, bge-m3, reranker candidate-count curve, re-embedding the Kazakh
   index with the corrected act titles
-- [ ] **5. Serving** — FastAPI, Celery + Redis ingestion jobs, Docker Compose, web demo
+- [x] **5. Serving** — FastAPI, Celery + Redis background jobs, Docker Compose, Kubernetes
+  (Kustomize, HPA, NetworkPolicy, restricted pod security, kind e2e in CI), web demo
 
 ---
 

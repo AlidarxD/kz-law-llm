@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kzlaw
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: kz-law-llm
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - data-pvc.yaml
+  - api.yaml
+  - worker.yaml
+  - redis.yaml
+  - qdrant.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+  - ingest-cronjob.yaml
+
+configMapGenerator:
+  - name: kzlaw-config
+    literals:
+      - KZLAW_DATA_DIR=/data
+      - KZLAW_MODELS_CACHE_DIR=/models
+      - HF_HOME=/models/hf
+      - KZLAW_QDRANT_URL=http://qdrant:6333
+      - KZLAW_REDIS_URL=redis://redis:6379/0
+      - KZLAW_EMBEDDING_MODEL=e5-base-int8
+      - KZLAW_API_METHOD=hybrid+rerank
+      - KZLAW_API_MAX_CONCURRENCY=2
+      - KZLAW_LLM_PROVIDER=gemini
+
+images:
+  - name: kz-law-llm
+    newName: ghcr.io/alidarxd/kz-law-llm
+    newTag: latest

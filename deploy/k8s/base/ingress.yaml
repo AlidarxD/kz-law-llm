@@ -1,0 +1,21 @@
+# Public entry point (ingress-nginx). TLS via cert-manager in overlays/prod.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api
+  annotations:
+    nginx.ingress.kubernetes.io/limit-rpm: "60"  # per client IP; /v1/ask calls a paid LLM
+    nginx.ingress.kubernetes.io/proxy-body-size: 64k
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"  # reranking + generation
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: kzlaw.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port: { name: http }
