@@ -1,0 +1,62 @@
+# API + Celery worker + Redis (broker, results, job locks) + Qdrant (vectors).
+#
+#   cp .env.example .env            # API key of the LLM provider, KZLAW_API_ADMIN_TOKEN
+#   docker compose up -d --build
+#   curl -X POST localhost:8000/v1/jobs/ingest -H "Authorization: Bearer $KZLAW_API_ADMIN_TOKEN"
+#   curl -X POST localhost:8000/v1/jobs/index  -H "Authorization: Bearer $KZLAW_API_ADMIN_TOKEN"
+#   open http://localhost:8000      # demo page; API docs at /docs
+
+x-app: &app
+  build: .
+  image: kz-law-llm:latest
+  env_file: .env
+  environment:
+    KZLAW_QDRANT_URL: http://qdrant:6333
+    KZLAW_REDIS_URL: redis://redis:6379/0
+    KZLAW_EMBEDDING_MODEL: ${KZLAW_EMBEDDING_MODEL:-e5-base-int8}
+  volumes:
+    - data:/data
+    - models:/models
+  depends_on:
+    redis:
+      condition: service_healthy
+    qdrant:
+      condition: service_started
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "kzlaw.worker", "worker", "--concurrency", "1", "--loglevel", "INFO"]
+    healthcheck:
+      test: ["CMD", "celery", "-A", "kzlaw.worker", "inspect", "ping", "--timeout", "5"]
+      interval: 60s
+      timeout: 15s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    volumes:
+      - qdrant:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  data:
+  models:
+  redis:
+  qdrant:
