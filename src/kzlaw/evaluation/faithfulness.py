@@ -26,7 +26,9 @@ import json
 import random
 import re
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from kzlaw.evaluation.generation import ContextRecord
@@ -169,6 +171,21 @@ def perturb(answer: str, rng: random.Random) -> str | None:
     return answer[: m.start()] + str(new) + answer[m.end() :]
 
 
+def _load_checkpoint(path: Path | None) -> dict[tuple[str, bool], Judgement]:
+    if path is None or not path.exists():
+        return {}
+    done = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            d = json.loads(line)
+            d.pop("faithful", None)
+            d["claims"] = [Claim(**c) for c in d["claims"]]
+            j = Judgement(**d)
+            if j.error is None:  # judge failures are retried on resume
+                done[(j.id, j.perturbed)] = j
+    return done
+
+
 def run_faithfulness(
     judge: LLMProvider,
     results: list[dict[str, Any]],
@@ -176,20 +193,35 @@ def run_faithfulness(
     calibration: int = 10,
     pause_s: float = 0.0,
     seed: int = 7,
+    checkpoint: Path | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> list[Judgement]:
-    """Judge every non-refused answer, plus `calibration` answers with a planted error."""
+    """Judge every non-refused answer, plus `calibration` answers with a planted error.
+    `checkpoint` works as in `run_generation`: finished judgements are kept and skipped."""
     answered = [r for r in results if not r["refused"] and r["answer"].strip()]
-    judgements = []
-    for r in answered:
-        judgements.append(judge_answer(judge, contexts[r["id"]], r["answer"]))
-        if pause_s:
-            time.sleep(pause_s)
     rng = random.Random(seed)
     candidates = [(r, perturb(r["answer"], rng)) for r in answered]
     planted = [(r, p) for r, p in candidates if p]
     rng.shuffle(planted)
-    for r, altered in planted[:calibration]:
-        judgements.append(judge_answer(judge, contexts[r["id"]], altered, perturbed=True))
+    jobs = [(r, r["answer"], False) for r in answered]
+    jobs += [(r, altered, True) for r, altered in planted[:calibration]]
+
+    done = _load_checkpoint(checkpoint)
+    if checkpoint:
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    judgements = []
+    for i, (r, answer, perturbed) in enumerate(jobs, 1):
+        if (r["id"], perturbed) in done:
+            judgements.append(done[(r["id"], perturbed)])
+            continue
+        j = judge_answer(judge, contexts[r["id"]], answer, perturbed=perturbed)
+        judgements.append(j)
+        if checkpoint:
+            with checkpoint.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(asdict(j), ensure_ascii=False) + "\n")
+        if progress:
+            status = j.error or f"{len(j.claims)} claims, faithful={j.faithful}"
+            progress(f"[{i}/{len(jobs)}] {r['id']}{' (planted)' if perturbed else ''}: {status}")
         if pause_s:
             time.sleep(pause_s)
     return judgements

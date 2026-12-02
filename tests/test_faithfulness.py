@@ -141,3 +141,24 @@ def test_run_judges_answers_and_planted_errors_then_summarizes():
 def test_long_sources_are_truncated_for_the_judge():
     long = Source(**{**SRC.__dict__, "text": "а" * 10_000})
     assert format_sources([long], max_chars=100).endswith("а […]")
+
+
+def test_faithfulness_checkpoint_resumes_and_retries_failures(tmp_path):
+    calls = []
+
+    def decide(prompt):
+        calls.append(prompt)
+        return "not json" if len(calls) == 2 else reply([claim()])
+
+    results = [
+        {"id": "ru-01", "refused": False, "answer": "Отпуск 24 дня [1]."},
+        {"id": "ru-02", "refused": False, "answer": "Отпуск 24 дня [1]."},
+    ]
+    ctx = {"ru-01": CTX, "ru-02": CTX}
+    ckpt = tmp_path / "f.partial.jsonl"
+    first = run_faithfulness(ScriptedJudge(decide), results, ctx, calibration=0, checkpoint=ckpt)
+    assert [j.error is None for j in first] == [True, False]
+    calls.clear()
+    second = run_faithfulness(ScriptedJudge(decide), results, ctx, calibration=0, checkpoint=ckpt)
+    assert len(calls) == 1  # only the failed judgement is redone
+    assert all(j.error is None for j in second)

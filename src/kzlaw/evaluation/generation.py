@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -100,14 +101,38 @@ class GenerationResult:
     latency_s: float
 
 
+def load_checkpoint(path: Path | None) -> dict[str, GenerationResult]:
+    """Results already produced by an interrupted run, keyed by question id."""
+    if path is None or not path.exists():
+        return {}
+    done = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            d = json.loads(line)
+            d["cited"] = [tuple(c) for c in d["cited"]]
+            done[d["id"]] = GenerationResult(**d)
+    return done
+
+
 def run_generation(
     llm: LLMProvider,
     contexts: list[ContextRecord],
     max_tokens: int = 4096,
     pause_s: float = 0.0,
+    checkpoint: Path | None = None,
+    progress: Callable[[str], None] | None = None,
 ) -> list[GenerationResult]:
+    """Answer every question. With `checkpoint`, each result is appended to a JSONL file as soon
+    as it exists and questions found there are skipped, so a run cut short by a quota or a
+    timeout resumes instead of paying for the same answers again."""
+    done = load_checkpoint(checkpoint)
+    if checkpoint:
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    for rec in contexts:
+    for i, rec in enumerate(contexts, 1):
+        if rec.id in done:
+            results.append(done[rec.id])
+            continue
         answer = generate_answer(rec.question, rec.lang, rec.sources, llm, max_tokens=max_tokens)
         cited = [s.key for s in answer.cited_sources]
         results.append(
@@ -128,6 +153,11 @@ def run_generation(
                 latency_s=(answer.llm.latency_s or 0.0) if answer.llm else 0.0,
             )
         )
+        if checkpoint:
+            with checkpoint.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(asdict(results[-1]), ensure_ascii=False) + "\n")
+        if progress:
+            progress(f"[{i}/{len(contexts)}] {rec.id} {results[-1].latency_s:.1f}s")
         if pause_s:
             time.sleep(pause_s)
     return results

@@ -243,6 +243,7 @@ def eval_generation_cmd(
         "results": [asdict(r) for r in results],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    path.with_suffix(".partial.jsonl").unlink(missing_ok=True)  # complete: no resume needed
     table = Table("metric", "value")
     for k, v in summary.items():
         table.add_row(k, str(v))
@@ -272,9 +273,17 @@ def eval_faithfulness_cmd(
     answers = payload["results"][:limit] if limit else payload["results"]
     by_id = {c.id: c for c in load_contexts(Path(contexts))}
     llm = get_llm(judge, get_settings())
-    judgements = run_faithfulness(llm, answers, by_id, calibration=calibration, pause_s=pause)
-    summary = summarize_faithfulness(judgements)
     path = Path(out or f"eval/results/faithfulness_{payload['model']}_by_{llm.model}.json")
+    judgements = run_faithfulness(
+        llm,
+        answers,
+        by_id,
+        calibration=calibration,
+        pause_s=pause,
+        checkpoint=path.with_suffix(".partial.jsonl"),
+        progress=lambda msg: console.print(msg, highlight=False),
+    )
+    summary = summarize_faithfulness(judgements)
     path.parent.mkdir(parents=True, exist_ok=True)
     report = {
         "answers_from": payload["model"],
@@ -284,6 +293,8 @@ def eval_faithfulness_cmd(
         "judgements": to_json(judgements),
     }
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    if not summary["judge_errors"]:  # keep the checkpoint so a rerun retries failed judgements
+        path.with_suffix(".partial.jsonl").unlink(missing_ok=True)
     table = Table("metric", "value")
     for k, v in summary.items():
         table.add_row(k, str(v))

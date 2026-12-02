@@ -117,3 +117,24 @@ def test_generation_metrics(tmp_path):
     path.write_text("\n".join(json.dumps(asdict(r), ensure_ascii=False) for r in records))
     loaded = load_contexts(path)
     assert loaded[0].sources[0].key == ("TK", "88") and loaded[0].gold_in_sources
+
+
+def test_generation_checkpoint_skips_finished_questions(tmp_path):
+    from kzlaw.evaluation.generation import ContextRecord, run_generation
+    from kzlaw.generation.answer import Source
+
+    src = Source(1, "TK", "88", "Трудовой кодекс", "Статья 88", "https://x", "Отпуск 24 дня.")
+    recs = [
+        ContextRecord(f"q{i}", "rus", "Сколько дней отпуска?", [("TK", "88")], True, [src])
+        for i in range(3)
+    ]
+    ckpt = tmp_path / "g.partial.jsonl"
+    llm = FakeLLM("Отпуск 24 дня [1].")
+    run_generation(llm, recs[:2], checkpoint=ckpt)
+    assert len(llm.calls) == 2
+    messages = []
+    results = run_generation(llm, recs, checkpoint=ckpt, progress=messages.append)
+    assert len(llm.calls) == 3  # only q2 is new
+    assert [r.id for r in results] == ["q0", "q1", "q2"]
+    assert results[0].cited == [("TK", "88")]
+    assert len(messages) == 1 and messages[0].startswith("[3/3] q2 ")
