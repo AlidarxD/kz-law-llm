@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +39,20 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-haiku-5-5"
     llm_temperature: float = 0.0
     llm_max_tokens: int = 4096
+
+    # HTTP API (`kzlaw serve`)
+    api_method: str = Field("hybrid+rerank", description="Retrieval method behind the API")
+    api_max_concurrency: int = Field(
+        2, ge=1, description="Searches run in parallel; the reranker is CPU-bound"
+    )
+    api_max_question_chars: int = 1000
+    api_admin_token: SecretStr | None = Field(
+        None, description="Bearer token for /v1/jobs; job endpoints are off when unset"
+    )
+    api_cors_origins: list[str] = Field(default_factory=list)
+
+    # Background jobs (Celery)
+    redis_url: str = "redis://localhost:6379/0"
 
     @property
     def raw_dir(self) -> Path:

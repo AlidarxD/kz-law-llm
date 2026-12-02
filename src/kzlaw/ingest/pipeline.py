@@ -80,3 +80,24 @@ def parse_and_chunk_all(settings: Settings, corpus: Corpus) -> list[DocStats]:
                 )
             )
     return stats
+
+
+def build_index(
+    settings: Settings, model: str | None = None, force: bool = False
+) -> tuple[str, int]:
+    """Embed all chunks with an ONNX model and load them into Qdrant.
+
+    Returns the collection name and the number of chunks indexed."""
+    from kz_law_retrieval import collection_name, load_chunks
+    from kz_law_retrieval.dense import build_collection, compute_embeddings, make_client
+    from kz_law_retrieval.embeddings import MODELS, Embedder
+
+    key = model or settings.embedding_model
+    if key not in MODELS:
+        raise ValueError(f"Unknown embedding model {key!r}; choose from {sorted(MODELS)}")
+    chunks = load_chunks(settings.chunks_dir)
+    embedder = Embedder(MODELS[key], settings.models_cache_dir, settings.onnx_threads)
+    vectors = compute_embeddings(embedder, chunks, settings.data_dir, force=force)
+    client = make_client(settings.data_dir, settings.qdrant_url)
+    build_collection(client, collection_name(key), chunks, vectors)
+    return collection_name(key), len(chunks)
