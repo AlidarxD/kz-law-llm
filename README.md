@@ -242,11 +242,44 @@ generation run needs only an API key, not the vector index.
 | `eval/questions_dev.jsonl` | 54 (37 RU, 17 KZ) | everyday wording, gold `(act, article)` pairs checked against the corpus |
 | `eval/questions_unanswerable.jsonl` | 10 (6 RU, 4 KZ) | pension age, residence permits, child benefits, vaccinations, driving licences — governed by acts not in the corpus |
 
+### Faithfulness (LLM judge)
+
+Citation metrics show *which* articles an answer cites, not whether what it says follows from
+them. `kzlaw eval faithfulness` has a judge model split every answer into atomic claims
+(numbers, deadlines, conditions, rights, obligations) and label each against the text of the
+articles the answering model was given.
+
+```bash
+kzlaw eval faithfulness eval/results/generation_claude-haiku-5-5_v2.json \
+  --judge anthropic --judge-model claude-sonnet-5-5
+```
+
+Claude Haiku 5.5 answers (v2 prompt, 64 questions, 50 answered rather than refused), judged by
+Claude Sonnet 5.5:
+
+| Metric | Value |
+|---|---|
+| Answers with no unsupported or contradicted claim | **98 %** (49 / 50; RU 97 %, KZ 100 %) |
+| Claims supported / partial / unsupported / contradicted | 97.4 % / 2.0 % / 0.6 % / 0 % (342 claims) |
+| Claims whose *cited* articles alone support them | 98.8 % |
+| Claims without any citation | 2.9 % |
+| **Judge calibration**: answers with one planted wrong number that the judge flagged | **10 / 10** — each time on exactly the altered claim, as "contradicted" |
+| Judge cost | $0.98 (233 k input, 51 k output tokens) |
+
+The one unfaithful answer (beer in a park) adds two premises the articles do not state: that
+beer is an alcoholic drink and that a park is a public place. True, but not grounded — the
+kind of gap the deterministic metrics cannot see.
+
+The judge is from the same model family as the answering model and may be lenient towards it.
+The eval workflow therefore judges crosswise: Claude Sonnet and Gemini each judge both the
+Claude and the Gemini answers; the Gemini half runs on GitHub Actions as soon as the free-tier
+model is available (see `.github/workflows/eval.yml`; reports land in `eval/results/`).
+
 **Limitations.** 54 questions is a dev set, not a benchmark: one question moves hit@k by ~2
 points (~6 on the 17 Kazakh ones), and the v2 prompt was fixed on the same questions. The Kazakh
 questions turned out closer to the law's wording than the Russian ones. Generation metrics are
-deterministic checks of citations and refusals; they do not verify that every claim follows from
-the cited article (faithfulness). INT8 vs. FP32 was compared on speed, not on retrieval quality.
+deterministic checks of citations and refusals; faithfulness is judged by an LLM (above), with
+the calibration check as the guard against a lenient judge. INT8 vs. FP32 was compared on speed, not on retrieval quality.
 
 ## Serving
 
@@ -370,9 +403,10 @@ LLM calls.
   reranking; 4 embedding models compared
 - [x] **3. Generation** — sources-only answers, validated citations, refusal contract, two
   evaluated runs with Claude Haiku 5.5
-- [ ] **4. Evaluation** — held-out set of 100+ questions, LLM-judged faithfulness, Claude vs.
-  Gemini, INT8 vs. FP32 quality, bge-m3, reranker candidate-count curve, re-embedding the Kazakh
-  index with the corrected act titles
+- [ ] **4. Evaluation** — done: LLM-judged faithfulness with judge calibration (Claude);
+  running: Gemini answers and crosswise judging. Open: held-out set of 100+ questions, INT8 vs.
+  FP32 quality, bge-m3, reranker candidate-count curve, re-embedding the Kazakh index with the
+  corrected act titles
 - [x] **5. Serving** — FastAPI, Celery + Redis background jobs, Docker Compose, Kubernetes
   (Kustomize, HPA, NetworkPolicy, restricted pod security, kind e2e in CI), web demo
 
