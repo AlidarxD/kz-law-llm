@@ -31,7 +31,7 @@ gemini = ["google-genai>=1.0"]
 anthropic = ["anthropic>=0.40"]
 llm = ["kzlaw[gemini,anthropic]"]
 serve = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "celery[redis]>=5.4"]
-dev = ["pytest>=8.0", "ruff>=0.5", "httpx>=0.27", "kzlaw[serve]"]
+dev = ["pytest>=8.0", "ruff>=0.5", "httpx>=0.27", "fakeredis>=2.24", "kzlaw[serve]"]
 
 [project.scripts]
 kzlaw = "kzlaw.cli:app"
