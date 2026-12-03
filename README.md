@@ -24,7 +24,7 @@ on topics outside the corpus. Retrieval on a 2-core CPU, generation with Claude 
 | Out-of-corpus questions refused | **1.00** |
 | Citations to a source that was not given | **0** |
 | Answerable questions wrongly refused | **0** |
-| Answers with no unsupported or contradicted claim ([LLM judge](#faithfulness-llm-judge), caught 10/10 planted errors) | **0.98** |
+| Answers with no unsupported or contradicted claim ([LLM judge](#faithfulness-llm-judge), caught 10/10 planted errors) | **0.98** (Gemini Flash-Lite: 0.96, [compared](#claude-vs-gemini-judged-crosswise)) |
 | Cost of the 64-question evaluation run | **$0.04** |
 
 Every remaining error is a retrieval miss, and in 4 of those 5 cases the model refused rather
@@ -275,10 +275,45 @@ The one unfaithful answer (beer in a park) adds two premises the articles do not
 beer is an alcoholic drink and that a park is a public place. True, but not grounded — the
 kind of gap the deterministic metrics cannot see.
 
-The judge is from the same model family as the answering model and may be lenient towards it.
-The eval workflow therefore judges crosswise: Claude Sonnet and Gemini each judge both the
-Claude and the Gemini answers; the Gemini half runs on GitHub Actions as soon as the free-tier
-model is available (see `.github/workflows/eval.yml`; reports land in `eval/results/`).
+### Claude vs. Gemini, judged crosswise
+
+A judge may be lenient towards its own model family, so both answer sets were judged by both a
+Claude and a Gemini model. Same 64 stored contexts, same prompt (v2), same judge prompt; the
+runs happen on GitHub Actions ([eval.yml](.github/workflows/eval.yml)) with the API keys in
+repository secrets.
+
+| | Claude Haiku 5.5 | Gemini 3.1 Flash-Lite |
+|---|---|---|
+| Correct article cited, end to end | 0.91 | 0.91 |
+| Out-of-corpus questions refused / answerable wrongly refused | 1.00 / 0 | 1.00 / 0 |
+| Invalid citations | 0 | 0 |
+| Latency p50 | 3.0 s | **0.9 s** |
+| Output tokens (64 questions) | 37 k | 10 k |
+| Cost of the run | $0.043 | **$0.022** (paid-tier price) |
+| Faithful answers — judged by **Claude Sonnet 5.5** | 98 % (49/50) | 96 % (48/50) |
+| Faithful answers — judged by **Gemini 3.1 Flash-Lite** | 98 % (49/50) | 98 % (49/50) |
+| Claims marked partial — Sonnet judge / Gemini judge | 2.0 % / 0.6 % | 5.1 % / 0.7 % |
+| Judge calibration (planted wrong numbers caught) | 10/10 by both judges | 10/10 by both judges |
+
+What this shows:
+
+- **On citations and refusals the two models are indistinguishable** — both inherit the same
+  retrieval, and every remaining error is a retrieval miss. Flash-Lite is three times faster,
+  half the price and far more terse.
+- **The stronger judge finds real errors in the terser answers.** Sonnet flagged two Gemini
+  answers as contradicting the law: one merged "up to five years" and "from ten to fifteen
+  years" into "from five to fifteen years"; the other counted the inheritance deadline from the
+  death of the *heir* (мұрагер) instead of the *testator* (мұра қалдырушы) — a legally material
+  error in a Kazakh answer. It also rated 5 % of Gemini's claims only partially supported:
+  conditions dropped by compression.
+- **The lite judge is lenient, including towards itself.** Gemini rated its own answers 98 % and
+  marked under 1 % of claims as partial, where Sonnet marked 5 %. Both judges caught every planted
+  number, so calibration on numbers is necessary but not sufficient: it does not catch a judge
+  that waves through a dropped condition. Reported scores should come from the stronger judge.
+- There is no sign of Sonnet favouring Claude: both judges give Haiku 98 %; Gemini's one flag on
+  Haiku ("up to 15 days" of arrest where the article says "15 days") is a fair catch.
+
+Judging cost: $0.98 / $0.91 with Sonnet; the Gemini judge ran on the free tier.
 
 **Limitations.** 54 questions is a dev set, not a benchmark: one question moves hit@k by ~2
 points (~6 on the 17 Kazakh ones), and the v2 prompt was fixed on the same questions. The Kazakh
@@ -408,10 +443,10 @@ LLM calls.
   reranking; 4 embedding models compared
 - [x] **3. Generation** — sources-only answers, validated citations, refusal contract, two
   evaluated runs with Claude Haiku 5.5
-- [ ] **4. Evaluation** — done: LLM-judged faithfulness with judge calibration (Claude);
-  running: Gemini answers and crosswise judging. Open: held-out set of 100+ questions, INT8 vs.
-  FP32 quality, bge-m3, reranker candidate-count curve, re-embedding the Kazakh index with the
-  corrected act titles
+- [ ] **4. Evaluation** — done: LLM-judged faithfulness with judge calibration, Claude vs.
+  Gemini with crosswise judges. Open: held-out set of 100+ questions, INT8 vs. FP32 quality,
+  bge-m3, reranker candidate-count curve, re-embedding the Kazakh index with the corrected act
+  titles
 - [x] **5. Serving** — FastAPI, Celery + Redis background jobs, Docker Compose, Kubernetes
   (Kustomize, HPA, NetworkPolicy, restricted pod security, kind e2e in CI), web demo
 
