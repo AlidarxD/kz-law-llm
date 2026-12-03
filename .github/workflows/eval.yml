@@ -79,7 +79,7 @@ jobs:
           if python scripts/pick_gemini_model.py "${{ steps.plan.outputs.gm }}"; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::${{ steps.plan.outputs.gm }} is unavailable now; the schedule retries later."
+            echo "::notice::${{ steps.plan.outputs.gm }} is unavailable now; rerun later (push to eval/requests/)."
           fi
 
       - name: Gemini answers the questions
