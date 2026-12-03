@@ -7,7 +7,7 @@
 #
 # Free-tier Gemini is rate limited and often overloaded, so everything is resumable: answers
 # and judgements are checkpointed and committed after every run, finished reports are skipped,
-# and a schedule retries every three hours until all reports exist.
+# and a rerun (push to eval/requests/) skips the reports that already exist.
 name: Eval
 
 on:
@@ -15,8 +15,6 @@ on:
   push:
     branches: [main]
     paths: ["eval/requests/*.json", ".github/workflows/eval.yml"]
-  schedule:
-    - cron: "23 */3 * * *"
 
 permissions:
   contents: write
